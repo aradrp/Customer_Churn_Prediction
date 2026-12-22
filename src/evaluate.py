@@ -339,6 +339,43 @@ def bootstrap_metric_ci(
     )
 
 
+# --- مقایسه زوجی دو مدل با بوت‌استرپ ---
+def paired_bootstrap_difference(
+    y_true: np.ndarray,
+    proba_a: np.ndarray,
+    proba_b: np.ndarray,
+    metric_fn=roc_auc_score,
+    n_bootstrap: int = 1000,
+    ci: float = 0.95,
+    random_state: int = 42,
+) -> Tuple[float, float, float]:
+    """
+    Confidence interval for metric(model A) - metric(model B).
+
+    Both models are scored on the SAME resampled customers each time, which
+    removes the noise they share. If the interval contains 0, this data does
+    not show that one model is better than the other.
+
+    Returns
+    -------
+    (point_difference, ci_lower, ci_upper)
+    """
+    rng = np.random.default_rng(random_state)
+    y_true, proba_a, proba_b = np.asarray(y_true), np.asarray(proba_a), np.asarray(proba_b)
+    n = len(y_true)
+
+    differences = []
+    for _ in range(n_bootstrap):
+        idx = rng.integers(0, n, n)
+        if len(np.unique(y_true[idx])) < 2:
+            continue
+        differences.append(metric_fn(y_true[idx], proba_a[idx]) - metric_fn(y_true[idx], proba_b[idx]))
+
+    lower, upper = np.percentile(differences, [(1 - ci) / 2 * 100, (1 + ci) / 2 * 100])
+    point = metric_fn(y_true, proba_a) - metric_fn(y_true, proba_b)
+    return float(point), float(lower), float(upper)
+
+
 # --- مقایسه عملکرد مدل در زیرگروه‌های مشتریان ---
 def subgroup_metrics(
     df: pd.DataFrame,

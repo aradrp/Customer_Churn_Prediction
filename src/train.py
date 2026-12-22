@@ -75,6 +75,28 @@ def get_candidate_models(random_state: int = RANDOM_SEED) -> dict:
     }
 
 
+# --- مقادیر پیشنهادی ابرپارامترهای هر مدل ---
+PARAM_GRIDS = {
+    "random_forest": {
+        "n_estimators": [200, 300, 400, 600],
+        "max_depth": [4, 6, 8, 10, None],
+        "min_samples_leaf": [1, 2, 4, 8],
+    },
+    "gradient_boosting": {
+        "n_estimators": [100, 150, 200, 300],
+        "learning_rate": [0.01, 0.03, 0.05, 0.1],
+        "max_depth": [2, 3, 4],
+    },
+    "logistic_regression": {
+        "C": [0.01, 0.1, 0.3, 1.0, 3.0, 10.0],
+    },
+    "decision_tree": {
+        "max_depth": [3, 4, 5, 6, 8, 10],
+        "min_samples_leaf": [1, 2, 4, 8, 16],
+    },
+}
+
+
 # --- مقایسه مدل‌ها روی داده‌های اعتبارسنجی ---
 def compare_models(
     models: dict,
@@ -127,6 +149,7 @@ def tune_finalist(
     categorical_columns: list,
     n_iter: int = 15,
     random_state: int = RANDOM_SEED,
+    n_jobs: int = -1,
 ) -> RandomizedSearchCV:
     """RandomizedSearchCV over a finalist pipeline using StratifiedKFold."""
     # اعتبارسنجی متقاطع پنج‌بخشی با حفظ نسبت کلاس‌ها
@@ -142,7 +165,7 @@ def tune_finalist(
         scoring="roc_auc",
         cv=cv,
         random_state=random_state,
-        n_jobs=-1,
+        n_jobs=n_jobs,
         refit=True,
     )
     # اجرای جست‌وجو و آموزش مجدد بهترین مدل
@@ -273,33 +296,12 @@ def run_training(data_path: str, use_synthetic: bool, output_dir: str = ".") -> 
     finalists = [m for m in comparison_table["model"] if m != "dummy"][:2]
     logger.info("Finalists selected for tuning: %s", finalists)
 
-    # مقادیر پیشنهادی ابرپارامترهای هر مدل
-    param_grids = {
-        "random_forest": {
-            "n_estimators": [200, 300, 400, 600],
-            "max_depth": [4, 6, 8, 10, None],
-            "min_samples_leaf": [1, 2, 4, 8],
-        },
-        "gradient_boosting": {
-            "n_estimators": [100, 150, 200, 300],
-            "learning_rate": [0.01, 0.03, 0.05, 0.1],
-            "max_depth": [2, 3, 4],
-        },
-        "logistic_regression": {
-            "C": [0.01, 0.1, 0.3, 1.0, 3.0, 10.0],
-        },
-        "decision_tree": {
-            "max_depth": [3, 4, 5, 6, 8, 10],
-            "min_samples_leaf": [1, 2, 4, 8, 16],
-        },
-    }
-
     # اجرای جست‌وجو برای هر دو مدل
     tuned_results = {}
     for name in finalists:
         base_estimator = get_candidate_models()[name]
         search = tune_finalist(
-            name, base_estimator, param_grids.get(name, {}),
+            name, base_estimator, PARAM_GRIDS.get(name, {}),
             X_train, y_train, numerical_columns, categorical_columns,
         )
         tuned_results[name] = search

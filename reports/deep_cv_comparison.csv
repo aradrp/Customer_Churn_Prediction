@@ -1,0 +1,11 @@
+model,cv_roc_auc_mean,cv_roc_auc_std,family,best_params
+ensemble,0.8501614441530119,0.004966949991307358,ensemble,
+logistic_regression (tuned),0.8488791964307241,0.004997816608691169,classical,"{""C"": 0.1}"
+cnn1d (tuned),0.8487274106630567,0.006223381285801465,deep learning,"{""weight_decay"": 0.001, ""learning_rate"": 0.003, ""hidden_size"": 128, ""dropout"": 0.1, ""batch_size"": 128}"
+autoencoder (tuned),0.8478723300859622,0.005007396539457825,deep learning,"{""weight_decay"": 0.01, ""learning_rate"": 0.0003, ""hidden_size"": 128, ""dropout"": 0.1, ""batch_size"": 32}"
+cnn1d,0.8478720056725925,0.005727032644016847,deep learning,
+gradient_boosting (tuned),0.8476920090610414,0.0037228722252378803,classical,"{""n_estimators"": 200, ""max_depth"": 2, ""learning_rate"": 0.05}"
+autoencoder,0.846918329324191,0.00581646716781006,deep learning,
+wide_deep,0.8447193317103526,0.0033233094204701977,deep learning,
+mlp,0.8440065135615203,0.00564790436307271,deep learning,
+resnet,0.8407282581429764,0.0023589875573653994,deep learning,

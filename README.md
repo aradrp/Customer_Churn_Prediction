@@ -21,10 +21,13 @@ read from the files in `reports/`, produced by `python -m src.train` on that dat
 3. **Chooses the decision threshold by business cost**
    (`false negative = $500`, `false positive = $30`) on the validation set, then
    evaluates once on the test set.
-4. **Explains the model** with logistic-regression coefficients, permutation
+4. **Adds deep learning**: five small PyTorch networks (MLP, Wide & Deep,
+   ResNet, 1D-CNN, autoencoder) and a soft-voting ensemble, trained and compared
+   with the classical models under the same protocol.
+5. **Explains the model** with logistic-regression coefficients, permutation
    importance and SHAP, plus a look at true-positive / false-positive /
    false-negative examples.
-5. **Serves predictions** through a FastAPI app and writes `predictions.csv`
+6. **Serves predictions** through a FastAPI app and writes `predictions.csv`
    with probability, risk group and a recommended action per customer.
 
 ---
@@ -129,6 +132,63 @@ risk; two-year contracts and longer tenure lower it; fiber-optic internet
 and electronic-check payment (+0.25) raise it. These are **associations in
 observational data, not proven causes.**
 
+### Deep learning (`python -m src.train_deep`)
+
+Five simple networks, each wrapped as a scikit-learn classifier so it runs
+inside the same leakage-safe pipeline (54 input features after encoding):
+
+| Network | Idea |
+|---|---|
+| `mlp` | Two hidden layers with batch normalisation and dropout |
+| `wide_deep` | Logistic regression + MLP, outputs added together |
+| `resnet` | Residual blocks: each block adds a small correction to its input |
+| `cnn1d` | 1D convolutions sliding over the feature vector |
+| `autoencoder` | Short code that must both rebuild the customer and predict churn |
+
+Training uses Adam, mini-batches and early stopping. The rows for early stopping
+are split off from the training rows, so validation and test stay untouched.
+
+**5-fold CV ROC-AUC on the training set** (same folds for every model):
+
+| Model | Untuned | Tuned |
+|---|---|---|
+| Ensemble (LR + GB + 1D-CNN, average probability) | – | **0.8502 ± 0.0050** |
+| Logistic Regression | – | 0.8489 ± 0.0050 |
+| 1D-CNN | 0.8479 ± 0.0057 | 0.8487 ± 0.0062 |
+| Autoencoder | 0.8469 ± 0.0058 | 0.8479 ± 0.0050 |
+| Gradient Boosting | – | 0.8477 ± 0.0037 |
+| Wide & Deep | 0.8447 ± 0.0033 | – |
+| MLP | 0.8440 ± 0.0056 | – |
+| ResNet | 0.8407 ± 0.0024 | – |
+
+![CV comparison](reports/figures/deep_vs_classical_cv.png)
+
+**Test set**, each model at its own threshold frozen on validation. The last
+column is the ROC-AUC difference to logistic regression with a 95% paired
+bootstrap interval:
+
+| Model | ROC-AUC | PR-AUC | Recall | Precision | Cost | Δ ROC-AUC vs LR |
+|---|---|---|---|---|---|---|
+| Logistic Regression | 0.8544 | 0.6689 | 0.9929 | 0.3592 | $15,880 | – |
+| Gradient Boosting | 0.8540 | 0.6734 | 0.9893 | 0.3616 | $16,170 | -0.0003 [-0.0061, 0.0059] |
+| 1D-CNN | 0.8560 | 0.6646 | 0.9964 | 0.3509 | $15,980 | +0.0016 [-0.0018, 0.0053] |
+| Ensemble | 0.8561 | 0.6709 | 0.9964 | 0.3523 | $15,890 | +0.0018 [-0.0008, 0.0045] |
+
+**Conclusion: the networks match the classical models but do not beat them.**
+Every interval contains 0. With about 4,900 training rows and mostly linear
+effects this is a common outcome on tabular data. Logistic regression therefore
+**stays the production model**: equal quality, faster and easier to explain.
+
+Further findings:
+
+- **Loss functions** (1D-CNN, validation, threshold 0.5): weighted BCE raises
+  recall from 0.626 to 0.815 but lowers precision from 0.624 to 0.499 and worsens
+  the Brier score from 0.139 to 0.172. Focal loss does not help. ROC-AUC stays
+  within 0.836–0.838 for all three.
+- **Random seed** hardly matters: 0.8345 ± 0.0005 validation ROC-AUC over 5 seeds.
+- **Same drivers**: the 1D-CNN also relies mostly on `tenure`, `TotalCharges` and
+  `Contract` (`reports/figures/deep_permutation_importance.png`).
+
 ### Data quality
 
 11 customers have a blank `TotalCharges`; all of them have `tenure = 0`
@@ -149,7 +209,9 @@ pipeline, not dropped. No duplicate rows or duplicate `customerID` values.
   being fit on.
 - **Three data roles.** Hyperparameters are tuned with CV on the training
   set only. The validation set ranks models and picks the threshold. The
-  test set is used once, after the threshold is frozen.
+  test set is scored only after thresholds are frozen. It has been scored for the
+  final classical model and for the deep-learning comparison, and it was not used
+  to choose a model, a setting or a threshold.
 - **`customerID` is excluded** from the features.
 
 ### Tests (`tests/test_leakage.py`)
@@ -173,7 +235,13 @@ The leakage tests are designed so that they can fail:
 - Resampling is applied only to the training rows the pipeline is fit on, and
   not at inference.
 
-As a check on the tests themselves, deliberately injecting leaks (fitting on
+`tests/test_deep_models.py` applies the same checks to the networks: preprocessing
+learned from training rows only, and predictions that do not depend on the other
+rows in the batch (which would expose batch normalisation left in training mode).
+It also tests reproducibility, early stopping, the loss functions, and that every
+architecture can learn a non-linear pattern.
+
+As a check on the leakage tests themselves, deliberately injecting leaks (fitting on
 train + validation inside `compare_models`; an imputer or scaler that learns
 from the batch being scored) made them fail.
 
@@ -185,7 +253,7 @@ Model selection uses `RandomizedSearchCV` with `StratifiedKFold` (5 folds) on
 the training set. **This is not nested cross-validation**: the CV score used to
 pick the final model comes from the same folds that tuned its
 hyperparameters, so it is slightly optimistic. The honest estimate is the
-single test-set evaluation above. Test-set size is 1,057
+test-set evaluation above. Test-set size is 1,057
 customers, so metrics carry sampling noise (see the bootstrap CI in notebook 04).
 
 ---
@@ -196,9 +264,10 @@ customers, so metrics carry sampling noise (see the bootstrap CI in notebook 04)
 telco-churn-project/
 ├── data/raw/                 # put telco_churn.csv here
 ├── data/processed/           # frozen train / val / test splits
-├── notebooks/                # 01 audit · 02 EDA · 03 modeling · 04 decision analysis
+├── notebooks/                # 01 audit · 02 EDA · 03 modeling · 04 decision analysis · 05 deep learning
 ├── src/                      # data.py · features.py · evaluate.py · predict.py · train.py
-├── tests/                    # test_data.py · test_pipeline.py · test_leakage.py
+│                             # deep_models.py (networks) · train_deep.py (experiments)
+├── tests/                    # test_data.py · test_pipeline.py · test_leakage.py · test_deep_models.py
 ├── models/                   # fitted pipeline + metadata (joblib)
 ├── reports/                  # metrics tables and figures
 ├── api.py                    # FastAPI: /health, /predict, /predict/batch
@@ -225,15 +294,23 @@ Download `WA_Fn-UseC_-Telco-Customer-Churn.csv` from Kaggle and save it as
 
 ```bash
 python -m src.train --data data/raw/telco_churn.csv   # train, tune, pick threshold, write reports
+python -m src.train_deep                              # train and compare the neural networks (2-3 min, CPU only)
 pytest tests/ -v                                      # run the tests
 uvicorn api:app --reload --port 8000                  # serve predictions
-jupyter notebook notebooks/01_data_audit.ipynb        # run notebooks 01 → 04 in order
+jupyter notebook notebooks/01_data_audit.ipynb        # run notebooks 01 → 05 in order
 ```
 
 (`python -m src.train --synthetic` generates a schema-compatible fake dataset,
 only for smoke-testing without the Kaggle file; it is not used for any result here.)
 
-Example request:
+The best network is saved in the same format as the main model, so it can score
+customers from a JSON file (a list of records like the one below):
+
+```bash
+python -m src.predict --input customers.json --model models/deep_churn_pipeline.joblib --metadata models/deep_model_metadata.joblib
+```
+
+Example API request:
 
 ```bash
 curl -X POST http://localhost:8000/predict -H "Content-Type: application/json" -d '{
@@ -251,7 +328,9 @@ curl -X POST http://localhost:8000/predict -H "Content-Type: application/json" -
 repo were produced with Python 3.12, pandas 2.3.3, scikit-learn 1.9.0,
 numpy 2.4.4, imbalanced-learn 0.14.2 and shap 0.54.1; re-running
 `python -m src.train` reproduced the earlier threshold search, cost
-sensitivity and permutation importance exactly. A model pickled with one
+sensitivity and permutation importance exactly. The deep-learning reports were
+produced with PyTorch 2.16.0 on CPU, scikit-learn 1.9.1 and numpy 2.5.4; two full
+runs gave the same scores, but other versions or hardware can change the last digits. A model pickled with one
 scikit-learn version may not load cleanly under another, so retrain rather
 than copying `models/*.joblib` across environments.
 
@@ -269,6 +348,9 @@ than copying `models/*.joblib` across environments.
   would need a controlled experiment.
 - **Random split, not time-based.** Stability under changing offers or
   customer behaviour is untested; a deployment needs monitoring and retraining.
+- **Small data for deep learning.** The networks might profit from more customers
+  or from monthly usage histories, which this dataset does not contain. The
+  1D-CNN also depends on the column order, which has no meaning here.
 - **CV scores are slightly optimistic** (no nested CV); the test set is the
   reference.
 - **Fairness is not audited.** `subgroup_metrics` is demonstrated for contract
