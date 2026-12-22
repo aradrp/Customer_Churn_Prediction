@@ -48,6 +48,7 @@ from src.data import (
     audit_data, clean_data, get_feature_columns, load_raw_data,
     make_synthetic_telco_data, split_data,
 )
+from src.business import capacity_analysis, compare_policies, success_rate_analysis
 from src.evaluate import (
     DEFAULT_FN_COST, DEFAULT_FP_COST,
     cost_sensitivity_analysis, evaluate_at_threshold, find_optimal_threshold,
@@ -352,6 +353,14 @@ def run_training(data_path: str, use_synthetic: bool, output_dir: str = ".") -> 
     logger.info("FINAL TEST METRICS @ threshold=%.2f: %s", optimal_threshold, test_metrics.as_dict())
     with open(reports_dir / "final_test_metrics.json", "w") as f:
         json.dump(test_metrics.as_dict(), f, indent=2)
+
+    # ارزش مالی مدل در برابر تماس با همه یا هیچ‌کس
+    policies = compare_policies(y_test, test_proba, optimal_threshold)
+    policies.to_csv(reports_dir / "policy_comparison.csv", index=False)
+    logger.info("\n%s", policies.to_string(index=False))
+    success_rate_analysis(y_val, val_proba, y_test, test_proba).to_csv(
+        reports_dir / "success_rate_analysis.csv", index=False)
+    capacity_analysis(y_test, test_proba).to_csv(reports_dir / "capacity_analysis.csv", index=False)
 
     # --- ۹. سنجش اهمیت ویژگی‌ها با جابه‌جایی مقادیر ---
     perm_importance = permutation_importance_report(final_pipeline, X_val, y_val, n_repeats=10)

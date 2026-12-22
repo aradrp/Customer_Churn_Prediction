@@ -1,0 +1,4 @@
+policy,customers_contacted,churners_missed,expected_cost,model_saves,saving_ci_lower,saving_ci_upper
+contact_nobody,0,280,140000.0,123510.0,109046.0,138510.25
+contact_everyone,1057,0,23310.0,6820.0,5479.5,7900.5
+use_model,812,1,16490.0,0.0,0.0,0.0

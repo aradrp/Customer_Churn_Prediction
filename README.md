@@ -20,14 +20,17 @@ read from the files in `reports/`, produced by `python -m src.train` on that dat
    imbalance strategies (none, `class_weight`, SMOTE, random oversampling).
 3. **Chooses the decision threshold by business cost**
    (`false negative = $500`, `false positive = $30`) on the validation set, then
-   evaluates once on the test set.
+   evaluates on the test set, and compares the model with contacting nobody or
+   everybody.
 4. **Adds deep learning**: five small PyTorch networks (MLP, Wide & Deep,
    ResNet, 1D-CNN, autoencoder) and a soft-voting ensemble, trained and compared
    with the classical models under the same protocol.
 5. **Explains the model** with logistic-regression coefficients, permutation
    importance and SHAP, plus a look at true-positive / false-positive /
    false-negative examples.
-6. **Serves predictions** through a FastAPI app and writes `predictions.csv`
+6. **Shows it in a Persian dashboard** (Streamlit): score one customer and see
+   why, build a call list, and try different campaign costs.
+7. **Serves predictions** through a FastAPI app and writes `predictions.csv`
    with probability, risk group and a recommended action per customer.
 
 ---
@@ -51,42 +54,81 @@ Regression (`C=0.1`) — again within noise. **Logistic Regression was selected*
 because it scored marginally higher in CV and is simpler and directly
 interpretable.
 
-### Final model on the held-out test set (threshold = 0.05)
+### Final model on the held-out test set (threshold = 0.04)
 
 | Metric | Value |
 |---|---|
 | ROC-AUC | 0.8544 |
 | PR-AUC | 0.6689 |
-| Recall | 0.9929 |
-| Precision | 0.3592 |
-| F1 | 0.5275 |
-| Accuracy | 0.5289 |
-| Confusion matrix (TN / FP / FN / TP) | 281 / 496 / 2 / 278 |
-| Expected cost on test (2×$500 + 496×$30) | $15,880 |
+| Recall | 0.9964 |
+| Precision | 0.3436 |
+| F1 | 0.5110 |
+| Accuracy | 0.4948 |
+| Confusion matrix (TN / FP / FN / TP) | 244 / 533 / 1 / 279 |
+| Expected cost on test (1×$500 + 533×$30) | $16,490 |
 
 **How to read this.** ROC-AUC (~0.85) is the honest measure of how well the
 model ranks customers. Accuracy is low and recall is very high *by design*: with
 a missed churner assumed to cost about 16.7× an unnecessary contact, the
-cost-optimal policy flags 73% of customers and accepts many false alarms.
+cost-optimal policy flags 77% of customers and accepts many false alarms.
 
 ### Threshold selection
 
-Thresholds from 0.05 to 0.95 (step 0.01) were scored on the **validation**
+Thresholds from 0.01 to 0.95 (step 0.01) were scored on the **validation**
 set with `cost = FN × $500 + FP × $30`; the minimum
-($19,770 on validation) is at **0.05**, then frozen before touching the test set.
+($18,850 on validation) is at **0.04**, then frozen before scoring the test set.
+For perfectly calibrated probabilities theory gives 30 / (30 + 500) ≈ 0.057, so
+a value this low is expected.
 
 Sensitivity to the cost assumption (validation set):
 
 | Assumed FN cost | Optimal threshold | Expected cost | Precision | Recall |
 |---|---|---|---|---|
 | $200 | 0.11 | 15,870 | 0.411 | 0.915 |
-| $500 | 0.05 | 19,770 | 0.348 | 0.968 |
-| $1000 | 0.05 | 24,270 | 0.348 | 0.968 |
-| $2000 | 0.05 | 33,270 | 0.348 | 0.968 |
+| $500 | 0.04 | 18,850 | 0.336 | 0.982 |
+| $1000 | 0.03 | 20,760 | 0.320 | 0.989 |
+| $2000 | 0.03 | 23,760 | 0.320 | 0.989 |
 
-Two caveats: the optimum sits at the **lower edge of the search grid**
-(0.05), so the true optimum may be lower; and the $500 / $30 figures are
-illustrative assumptions, not this business's real costs.
+*Earlier versions searched from 0.05, and the optimum sat on that edge. The wider
+grid removes the problem. On the test set the old threshold 0.05 would have cost
+$15,880, slightly less than 0.04. The threshold was not changed back, because
+choosing it from test results would make the test set useless. The difference
+comes from a few customers. The $500 / $30 figures are illustrative assumptions,
+not this business's real costs.*
+
+### What is the model worth? (`src/business.py`, test set)
+
+| Policy | Customers contacted | Churners missed | Cost | Model saves (95% bootstrap interval) |
+|---|---|---|---|---|
+| Contact nobody | 0 | 280 | $140,000 | $123,510 [109,046, 138,510] |
+| Contact everyone | 1,057 | 0 | $23,310 | **$6,820 (29%)** [5,480, 7,901] |
+| Use the model | 812 | 1 | $16,490 | – |
+
+**If the offer does not always work.** The cost above assumes every contacted
+churner stays. Here only a share of them does, and every contact costs $30.
+Contacting pays off when `p × success rate × $500 > $30`, so a weaker offer needs a
+higher threshold (chosen on validation, cost on test):
+
+| Offer success | Threshold | Contacted | Model | Everyone | Nobody |
+|---|---|---|---|---|---|
+| 10% | 0.57 | 17% | $139,110 | $157,710 | $140,000 |
+| 20% | 0.26 | 42% | $130,660 | $143,710 | $140,000 |
+| 30% | 0.20 | 49% | $118,370 | $129,710 | $140,000 |
+| 50% | 0.08 | 66% | $92,780 | $101,710 | $140,000 |
+| 70% | 0.08 | 66% | $65,480 | $73,710 | $140,000 |
+| 100% | 0.04 | 77% | $24,860 | $31,710 | $140,000 |
+
+With a 10–20% success rate, contacting everyone is worse than doing nothing, and
+only a targeted campaign pays off.
+
+**If the team can only call some customers**, starting with the highest risk:
+
+| Customers called | Churners reached | Precision | Compared with random calls |
+|---|---|---|---|
+| 10% | 28% | 0.736 | 2.8× |
+| 20% | 51% | 0.682 | 2.6× |
+| 30% | 67% | 0.590 | 2.2× |
+| 50% | 89% | 0.472 | 1.8× |
 
 ### Imbalance strategies (run on Gradient Boosting, the pre-tuning leader; validation, threshold 0.5)
 
@@ -167,12 +209,12 @@ are split off from the training rows, so validation and test stay untouched.
 column is the ROC-AUC difference to logistic regression with a 95% paired
 bootstrap interval:
 
-| Model | ROC-AUC | PR-AUC | Recall | Precision | Cost | Δ ROC-AUC vs LR |
-|---|---|---|---|---|---|---|
-| Logistic Regression | 0.8544 | 0.6689 | 0.9929 | 0.3592 | $15,880 | – |
-| Gradient Boosting | 0.8540 | 0.6734 | 0.9893 | 0.3616 | $16,170 | -0.0003 [-0.0061, 0.0059] |
-| 1D-CNN | 0.8560 | 0.6646 | 0.9964 | 0.3509 | $15,980 | +0.0016 [-0.0018, 0.0053] |
-| Ensemble | 0.8561 | 0.6709 | 0.9964 | 0.3523 | $15,890 | +0.0018 [-0.0008, 0.0045] |
+| Model | Threshold | ROC-AUC | PR-AUC | Recall | Precision | Cost | Δ ROC-AUC vs LR |
+|---|---|---|---|---|---|---|---|
+| Logistic Regression | 0.04 | 0.8544 | 0.6689 | 0.9964 | 0.3436 | $16,490 | – |
+| Gradient Boosting | 0.06 | 0.8540 | 0.6734 | 0.9893 | 0.3616 | $16,170 | -0.0003 [-0.0061, 0.0059] |
+| 1D-CNN | 0.05 | 0.8560 | 0.6646 | 0.9964 | 0.3509 | $15,980 | +0.0016 [-0.0018, 0.0053] |
+| Ensemble | 0.05 | 0.8561 | 0.6709 | 0.9964 | 0.3523 | $15,890 | +0.0018 [-0.0008, 0.0045] |
 
 **Conclusion: the networks match the classical models but do not beat them.**
 Every interval contains 0. With about 4,900 training rows and mostly linear
@@ -267,9 +309,11 @@ telco-churn-project/
 ├── notebooks/                # 01 audit · 02 EDA · 03 modeling · 04 decision analysis · 05 deep learning
 ├── src/                      # data.py · features.py · evaluate.py · predict.py · train.py
 │                             # deep_models.py (networks) · train_deep.py (experiments)
-├── tests/                    # test_data.py · test_pipeline.py · test_leakage.py · test_deep_models.py
+│                             # business.py (campaign cost) · explain.py (per-customer reasons)
+├── tests/                    # data · pipeline · leakage · deep models · business · explain · dashboard
 ├── models/                   # fitted pipeline + metadata (joblib)
 ├── reports/                  # metrics tables and figures
+├── dashboard.py              # Streamlit dashboard (Persian)
 ├── api.py                    # FastAPI: /health, /predict, /predict/batch
 ├── predictions.csv           # per-customer risk report for the test set
 ├── requirements.txt
@@ -296,12 +340,15 @@ Download `WA_Fn-UseC_-Telco-Customer-Churn.csv` from Kaggle and save it as
 python -m src.train --data data/raw/telco_churn.csv   # train, tune, pick threshold, write reports
 python -m src.train_deep                              # train and compare the neural networks (2-3 min, CPU only)
 pytest tests/ -v                                      # run the tests
+streamlit run dashboard.py                            # open the Persian dashboard
 uvicorn api:app --reload --port 8000                  # serve predictions
 jupyter notebook notebooks/01_data_audit.ipynb        # run notebooks 01 → 05 in order
 ```
 
 (`python -m src.train --synthetic` generates a schema-compatible fake dataset,
 only for smoke-testing without the Kaggle file; it is not used for any result here.)
+
+![Dashboard](reports/figures/dashboard.jpg)
 
 The best network is saved in the same format as the main model, so it can score
 customers from a JSON file (a list of records like the one below):
@@ -326,9 +373,9 @@ curl -X POST http://localhost:8000/predict -H "Content-Type: application/json" -
 **Reproducibility.** Seed 42 is used for the split, models, CV and sampling.
 `requirements.txt` gives version ranges, not exact pins. The reports in this
 repo were produced with Python 3.12, pandas 2.3.3, scikit-learn 1.9.0,
-numpy 2.4.4, imbalanced-learn 0.14.2 and shap 0.54.1; re-running
-`python -m src.train` reproduced the earlier threshold search, cost
-sensitivity and permutation importance exactly. The deep-learning reports were
+numpy 2.4.4, imbalanced-learn 0.14.2 and shap 0.54.1; the
+final model was later retrained with scikit-learn 1.9.1 and numpy 2.5.4 and gave the
+same ROC-AUC. The deep-learning reports were
 produced with PyTorch 2.16.0 on CPU, scikit-learn 1.9.1 and numpy 2.5.4; two full
 runs gave the same scores, but other versions or hardware can change the last digits. A model pickled with one
 scikit-learn version may not load cleanly under another, so retrain rather
@@ -340,10 +387,13 @@ than copying `models/*.joblib` across environments.
 
 - **Cost assumptions are illustrative** ($500 / $30); replace
   `DEFAULT_FN_COST` / `DEFAULT_FP_COST` in `src/evaluate.py` with real figures.
-- **The cost-optimal threshold is aggressive** (recall 0.99, precision
-  0.36): most contacts go to customers who would have stayed. If
-  outreach capacity is limited, contacting the top-N highest-risk customers,
-  or using a higher threshold from the sensitivity table, is more realistic.
+- **The cost-optimal threshold is aggressive** (recall 0.996, precision
+  0.34): most contacts go to customers who would have stayed. With a realistic
+  offer success rate or limited capacity the campaign is much smaller, see
+  "What is the model worth?".
+- **Risk group and decision are separate.** `risk_group` uses fixed limits (0.4 and
+  0.7) while `prediction` uses the cost threshold, so a "Low" risk customer in
+  `predictions.csv` can still have `prediction = 1`.
 - **Associations are not causal.** Acting on "month-to-month churns more"
   would need a controlled experiment.
 - **Random split, not time-based.** Stability under changing offers or

@@ -81,7 +81,7 @@ def test_threshold_search_returns_expected_columns_and_range():
     y_proba = rng.random(300)
     table = threshold_search(y_true, y_proba)
     assert set(["threshold", "precision", "recall", "f1", "expected_cost"]).issubset(table.columns)
-    assert table["threshold"].min() >= 0.05
+    assert table["threshold"].min() == 0.01
     assert table["threshold"].max() <= 0.95
 
 
@@ -92,7 +92,7 @@ def test_find_optimal_threshold_minimizes_cost():
     y_proba = rng.random(500)
     best_t, table = find_optimal_threshold(y_true, y_proba)
     assert table.iloc[0]["expected_cost"] == table["expected_cost"].min()
-    assert 0.05 <= best_t <= 0.95
+    assert 0.01 <= best_t <= 0.95
 
 
 # --- بررسی فرمول هزینه با یک خطا از هر نوع ---

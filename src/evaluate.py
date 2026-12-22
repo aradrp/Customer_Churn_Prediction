@@ -25,6 +25,11 @@ logger = logging.getLogger(__name__)
 DEFAULT_FN_COST = 500.0  # cost of missing a true churner (business default assumption)
 DEFAULT_FP_COST = 30.0   # cost of unnecessarily contacting a non-churner
 
+# --- آستانه‌های قابل بررسی از ۰٫۰۱ تا ۰٫۹۵ ---
+# Starts at 0.01 because expensive false negatives push the best threshold
+# close to 0: for calibrated probabilities it is fp_cost / (fp_cost + fn_cost).
+THRESHOLD_GRID = np.round(np.arange(0.01, 0.951, 0.01), 2)
+
 
 # --- ساختار نتایج ارزیابی مدل ---
 @dataclass
@@ -124,7 +129,7 @@ def threshold_search(
     fp_cost: float = DEFAULT_FP_COST,
 ) -> pd.DataFrame:
     """
-    Evaluate thresholds from 0.05 to 0.95 (default step 0.01) and compute
+    Evaluate thresholds from 0.01 to 0.95 (default step 0.01) and compute
     precision, recall, F1, confusion-matrix counts, and expected business
     cost at each one.
 
@@ -132,9 +137,8 @@ def threshold_search(
     -------
     pd.DataFrame sorted by expected_cost ascending, indexed by threshold.
     """
-    # بازه پیش‌فرض آستانه‌ها از ۰٫۰۵ تا ۰٫۹۵
     if thresholds is None:
-        thresholds = np.round(np.arange(0.05, 0.951, 0.01), 3)
+        thresholds = THRESHOLD_GRID
 
     rows = []
     for t in thresholds:
