@@ -16,6 +16,7 @@ from src.evaluate import (
 from src.features import DomainFeatureEngineer, build_full_pipeline
 
 
+# --- آماده‌سازی داده‌های مشترک آزمون‌ها ---
 @pytest.fixture(scope="module")
 def prepared_data():
     df = clean_data(make_synthetic_telco_data(n_rows=800, random_state=2))
@@ -25,6 +26,7 @@ def prepared_data():
     return train_df, val_df, test_df, num_cols, cat_cols, feature_cols
 
 
+# --- بررسی ساخت پنج ویژگی جدید ---
 def test_domain_feature_engineer_adds_expected_columns():
     df = clean_data(make_synthetic_telco_data(n_rows=50, random_state=3))
     engineer = DomainFeatureEngineer()
@@ -34,6 +36,7 @@ def test_domain_feature_engineer_adds_expected_columns():
         assert col in transformed.columns
 
 
+# --- بررسی محاسبه هزینه برای سابقه صفر ---
 def test_domain_feature_engineer_handles_zero_tenure_without_error():
     df = clean_data(make_synthetic_telco_data(n_rows=50, random_state=3))
     df.loc[0, "tenure"] = 0
@@ -48,6 +51,7 @@ def test_domain_feature_engineer_handles_zero_tenure_without_error():
     assert transformed.loc[~nonzero_tenure_mask, "avg_charge_per_tenure_month"].isna().all()
 
 
+# --- بررسی تعداد و بازه احتمال‌های پیش‌بینی‌شده ---
 def test_pipeline_fits_and_predicts_probabilities(prepared_data):
     train_df, val_df, _, num_cols, cat_cols, feature_cols = prepared_data
     pipeline = build_full_pipeline(LogisticRegression(max_iter=500), num_cols, cat_cols)
@@ -57,6 +61,7 @@ def test_pipeline_fits_and_predicts_probabilities(prepared_data):
     assert (proba >= 0).all() and (proba <= 1).all()
 
 
+# --- پیش‌بینی با روش پرداخت دیده‌نشده ---
 def test_pipeline_handles_unseen_category_gracefully(prepared_data):
     train_df, val_df, _, num_cols, cat_cols, feature_cols = prepared_data
     pipeline = build_full_pipeline(LogisticRegression(max_iter=500), num_cols, cat_cols)
@@ -69,6 +74,7 @@ def test_pipeline_handles_unseen_category_gracefully(prepared_data):
     assert proba.shape == (1,)
 
 
+# --- بررسی ستون‌ها و بازه جدول آستانه‌ها ---
 def test_threshold_search_returns_expected_columns_and_range():
     rng = np.random.default_rng(0)
     y_true = rng.integers(0, 2, 300)
@@ -79,6 +85,7 @@ def test_threshold_search_returns_expected_columns_and_range():
     assert table["threshold"].max() <= 0.95
 
 
+# --- بررسی انتخاب کم‌هزینه‌ترین آستانه ---
 def test_find_optimal_threshold_minimizes_cost():
     rng = np.random.default_rng(0)
     y_true = rng.integers(0, 2, 500)
@@ -88,6 +95,7 @@ def test_find_optimal_threshold_minimizes_cost():
     assert 0.05 <= best_t <= 0.95
 
 
+# --- بررسی فرمول هزینه با یک خطا از هر نوع ---
 def test_expected_business_cost_formula():
     y_true = np.array([1, 1, 0, 0])
     y_pred = np.array([0, 1, 1, 0])  # 1 FN, 1 FP
@@ -95,11 +103,13 @@ def test_expected_business_cost_formula():
     assert cost == 500 + 30
 
 
+# --- بررسی سه سطح ریسک ---
 @pytest.mark.parametrize("proba,expected", [(0.9, "High"), (0.5, "Medium"), (0.1, "Low")])
 def test_risk_group_buckets(proba, expected):
     assert risk_group(proba) == expected
 
 
+# --- بررسی وجود اقدام پیشنهادی برای هر سطح ریسک ---
 def test_recommended_action_is_nonempty_for_all_groups():
     for group in ["High", "Medium", "Low"]:
         assert len(recommended_action(group)) > 0

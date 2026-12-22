@@ -17,6 +17,7 @@ Design principles
 
 Author: ML Engineering Team
 """
+# --- کتابخانه‌های پردازش داده ---
 from __future__ import annotations
 
 import logging
@@ -27,6 +28,7 @@ from typing import List, Optional
 import numpy as np
 import pandas as pd
 
+# --- تنظیمات ثبت رویدادها و ثابت‌های پروژه ---
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 
@@ -34,7 +36,7 @@ RANDOM_SEED = 42
 TARGET_COLUMN = "Churn"
 ID_COLUMN = "customerID"
 
-# Columns expected in the raw Kaggle Telco Customer Churn dataset.
+# --- ستون‌های مورد انتظار در فایل خام ---
 EXPECTED_COLUMNS: List[str] = [
     "customerID", "gender", "SeniorCitizen", "Partner", "Dependents", "tenure",
     "PhoneService", "MultipleLines", "InternetService", "OnlineSecurity",
@@ -44,10 +46,12 @@ EXPECTED_COLUMNS: List[str] = [
 ]
 
 
+# --- خطای ساختار داده ---
 class SchemaValidationError(Exception):
     """Raised when the input data does not match the expected schema."""
 
 
+# --- گزارش کیفیت داده‌ها ---
 @dataclass
 class DataQualityReport:
     """Container summarizing data quality findings for the audit notebook."""
@@ -71,6 +75,7 @@ class DataQualityReport:
         )
 
 
+# --- خواندن فایل خام مشتریان ---
 def load_raw_data(path: str | Path) -> pd.DataFrame:
     """
     Load the raw Telco Customer Churn CSV from disk.
@@ -106,6 +111,7 @@ def load_raw_data(path: str | Path) -> pd.DataFrame:
     return df
 
 
+# --- بررسی ستون‌های ضروری ---
 def validate_schema(df: pd.DataFrame) -> None:
     """Ensure the dataframe contains the columns this project expects."""
     missing = set(EXPECTED_COLUMNS) - set(df.columns)
@@ -113,6 +119,7 @@ def validate_schema(df: pd.DataFrame) -> None:
         raise SchemaValidationError(f"Missing expected columns: {sorted(missing)}")
 
 
+# --- بررسی کیفیت داده‌ها پیش از پاک‌سازی ---
 def audit_data(df: pd.DataFrame) -> DataQualityReport:
     """
     Produce a structured data-quality report WITHOUT mutating the dataframe.
@@ -126,6 +133,7 @@ def audit_data(df: pd.DataFrame) -> DataQualityReport:
     duplicate_row_count = int(df.duplicated().sum())
     duplicate_id_count = int(df[ID_COLUMN].duplicated().sum()) if ID_COLUMN in df.columns else -1
 
+    # شناسایی مقادیر غیرعددی در مجموع هزینه‌ها
     coerced = pd.to_numeric(df["TotalCharges"], errors="coerce")
     total_charges_coerced_nulls = int(coerced.isna().sum() - df["TotalCharges"].isna().sum())
 
@@ -144,6 +152,7 @@ def audit_data(df: pd.DataFrame) -> DataQualityReport:
         target_prevalence=target_prevalence,
     )
 
+    # ثبت مشکلات و تصمیم‌های پاک‌سازی
     report.add_issue(
         issue="TotalCharges stored as string with blank entries",
         affected_rows=total_charges_coerced_nulls,
@@ -175,6 +184,7 @@ def audit_data(df: pd.DataFrame) -> DataQualityReport:
     return report
 
 
+# --- پاک‌سازی داده‌های مشتریان ---
 def clean_data(df: pd.DataFrame, drop_duplicates: bool = True) -> pd.DataFrame:
     """
     Apply deterministic, leakage-free cleaning steps that do not require any
@@ -203,12 +213,15 @@ def clean_data(df: pd.DataFrame, drop_duplicates: bool = True) -> pd.DataFrame:
     """
     df = df.copy()
 
+    # تبدیل مجموع هزینه‌ها به عدد
     df["TotalCharges"] = pd.to_numeric(df["TotalCharges"], errors="coerce")
 
+    # حذف فاصله‌های اضافی از مقادیر متنی
     obj_cols = df.select_dtypes(include="object").columns
     for col in obj_cols:
         df[col] = df[col].astype(str).str.strip()
 
+    # حذف ردیف‌های تکراری
     if drop_duplicates:
         before = len(df)
         df = df.drop_duplicates()
@@ -216,6 +229,7 @@ def clean_data(df: pd.DataFrame, drop_duplicates: bool = True) -> pd.DataFrame:
         if dropped:
             logger.info("Dropped %d exact duplicate rows", dropped)
 
+    # تبدیل برچسب ریزش به صفر و یک
     if TARGET_COLUMN in df.columns:
         df[TARGET_COLUMN] = df[TARGET_COLUMN].map({"Yes": 1, "No": 0}).astype("Int64")
         if df[TARGET_COLUMN].isna().any():
@@ -230,6 +244,7 @@ def clean_data(df: pd.DataFrame, drop_duplicates: bool = True) -> pd.DataFrame:
     return df
 
 
+# --- تفکیک ویژگی‌های عددی و دسته‌ای ---
 def get_feature_columns(df: pd.DataFrame) -> tuple[List[str], List[str]]:
     """
     Split feature columns into numerical and categorical groups.
@@ -239,6 +254,7 @@ def get_feature_columns(df: pd.DataFrame) -> tuple[List[str], List[str]]:
     -------
     (numerical_columns, categorical_columns)
     """
+    # کنار گذاشتن شناسه و برچسب ریزش از ورودی مدل
     exclude = {ID_COLUMN, TARGET_COLUMN}
     feature_df = df.drop(columns=[c for c in exclude if c in df.columns])
 
@@ -251,6 +267,7 @@ def get_feature_columns(df: pd.DataFrame) -> tuple[List[str], List[str]]:
     return numerical_columns, categorical_columns
 
 
+# --- تقسیم داده‌ها با حفظ نسبت کلاس‌ها ---
 def split_data(
     df: pd.DataFrame,
     target_col: str = TARGET_COLUMN,
@@ -272,9 +289,11 @@ def split_data(
     """
     from sklearn.model_selection import train_test_split
 
+    # جداسازی داده‌های آزمون
     train_val_df, test_df = train_test_split(
         df, test_size=test_size, stratify=df[target_col], random_state=random_state
     )
+    # تعیین سهم اعتبارسنجی از داده‌های باقی‌مانده
     relative_val_size = val_size / (1 - test_size)
     train_df, val_df = train_test_split(
         train_val_df, test_size=relative_val_size, stratify=train_val_df[target_col], random_state=random_state
@@ -289,6 +308,7 @@ def split_data(
     return train_df.reset_index(drop=True), val_df.reset_index(drop=True), test_df.reset_index(drop=True)
 
 
+# --- تولید داده‌های آزمایشی مشابه داده‌های مخابراتی ---
 def make_synthetic_telco_data(n_rows: int = 3000, random_state: int = RANDOM_SEED) -> pd.DataFrame:
     """
     Generate a synthetic dataset that mirrors the SCHEMA and rough statistical
@@ -311,6 +331,7 @@ def make_synthetic_telco_data(n_rows: int = 3000, random_state: int = RANDOM_SEE
     rng = np.random.default_rng(random_state)
     n = n_rows
 
+    # مشخصات مشتری و خدمات پایه
     gender = rng.choice(["Male", "Female"], n)
     senior = rng.choice([0, 1], n, p=[0.84, 0.16])
     partner = rng.choice(["Yes", "No"], n, p=[0.48, 0.52])
@@ -323,6 +344,7 @@ def make_synthetic_telco_data(n_rows: int = 3000, random_state: int = RANDOM_SEE
     )
     internet_service = rng.choice(["DSL", "Fiber optic", "No"], n, p=[0.34, 0.44, 0.22])
 
+    # خدمات وابسته به اشتراک اینترنت
     def dependent_service(base_choices):
         out = rng.choice(base_choices, n)
         out = np.where(internet_service == "No", "No internet service", out)
@@ -335,12 +357,14 @@ def make_synthetic_telco_data(n_rows: int = 3000, random_state: int = RANDOM_SEE
     streaming_tv = dependent_service(["Yes", "No"])
     streaming_movies = dependent_service(["Yes", "No"])
 
+    # قرارداد و روش پرداخت
     contract = rng.choice(["Month-to-month", "One year", "Two year"], n, p=[0.55, 0.21, 0.24])
     paperless_billing = rng.choice(["Yes", "No"], n, p=[0.59, 0.41])
     payment_method = rng.choice(
         ["Electronic check", "Mailed check", "Bank transfer (automatic)", "Credit card (automatic)"], n
     )
 
+    # محاسبه هزینه ماهانه و مجموع هزینه‌ها
     base_charge = rng.normal(65, 20, n).clip(18, 118)
     internet_bonus = np.where(internet_service == "Fiber optic", 25, np.where(internet_service == "DSL", 10, 0))
     monthly_charges = (base_charge + internet_bonus).round(2)
@@ -353,7 +377,7 @@ def make_synthetic_telco_data(n_rows: int = 3000, random_state: int = RANDOM_SEE
     # faithfully reproducing the real dataset's data-quality issue.
     total_charges_str = np.where(tenure == 0, " ", total_charges.astype(str))
 
-    # Construct a churn probability with realistic, explainable drivers.
+    # شبیه‌سازی احتمال و برچسب ریزش
     logit = (
         -1.2
         + 1.4 * (contract == "Month-to-month")
@@ -370,6 +394,7 @@ def make_synthetic_telco_data(n_rows: int = 3000, random_state: int = RANDOM_SEE
     churn = rng.binomial(1, prob_churn)
     churn_label = np.where(churn == 1, "Yes", "No")
 
+    # ساخت شناسه‌ها و جدول مشتریان
     customer_id = [f"{rng.integers(1000,9999)}-{''.join(rng.choice(list('ABCDEFGHJKLMNPQRSTUVWXYZ'), 5))}" for _ in range(n)]
 
     df = pd.DataFrame({
@@ -398,6 +423,7 @@ def make_synthetic_telco_data(n_rows: int = 3000, random_state: int = RANDOM_SEE
     return df
 
 
+# --- تولید فایل داده آزمایشی از خط فرمان ---
 if __name__ == "__main__":
     import argparse
 

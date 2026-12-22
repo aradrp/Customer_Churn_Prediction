@@ -22,6 +22,7 @@ Example request body for /predict:
   "PaymentMethod": "Electronic check", "MonthlyCharges": 85.5, "TotalCharges": 427.5
 }
 """
+# --- کتابخانه‌ها و توابع پیش‌بینی ---
 from __future__ import annotations
 
 import logging
@@ -37,6 +38,7 @@ from src.predict import (
 
 logger = logging.getLogger(__name__)
 
+# --- راه‌اندازی سرویس پیش‌بینی ریزش ---
 app = FastAPI(
     title="Telco Customer Churn API",
     description="Predicts churn probability and recommends retention actions.",
@@ -46,6 +48,7 @@ app = FastAPI(
 _artifact: Optional[ModelArtifact] = None
 
 
+# --- فیلدهای ورودی و محدودیت‌های اطلاعات مشتری ---
 class CustomerRecord(BaseModel):
     gender: str
     SeniorCitizen: int = Field(ge=0, le=1)
@@ -68,6 +71,7 @@ class CustomerRecord(BaseModel):
     TotalCharges: float = Field(ge=0)
 
 
+# --- ساختار پاسخ پیش‌بینی تکی ---
 class PredictionResponse(BaseModel):
     probability: float
     prediction: int
@@ -77,11 +81,13 @@ class PredictionResponse(BaseModel):
     threshold_used: float
 
 
+# --- ساختار درخواست گروهی ---
 class BatchRequest(BaseModel):
     customers: List[CustomerRecord]
     customer_ids: Optional[List[str]] = None
 
 
+# --- بارگذاری مدل هنگام شروع سرویس ---
 @app.on_event("startup")
 def _load_model_on_startup() -> None:
     """Load the trained pipeline once at startup rather than per-request."""
@@ -94,6 +100,7 @@ def _load_model_on_startup() -> None:
         _artifact = None
 
 
+# --- بررسی دسترسی به مدل پیش از پیش‌بینی ---
 def _require_model() -> ModelArtifact:
     if _artifact is None:
         raise HTTPException(
@@ -103,6 +110,7 @@ def _require_model() -> ModelArtifact:
     return _artifact
 
 
+# --- بررسی وضعیت سرویس و نسخه مدل ---
 @app.get("/health")
 def health():
     """Liveness check; reports whether a model is loaded and its version."""
@@ -113,6 +121,7 @@ def health():
     }
 
 
+# --- پیش‌بینی ریزش یک مشتری ---
 @app.post("/predict", response_model=PredictionResponse)
 def predict(customer: CustomerRecord):
     """Score a single customer and return probability, risk group, and action."""
@@ -122,6 +131,7 @@ def predict(customer: CustomerRecord):
     except InputValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
+    # ساخت پاسخ شامل نتیجه، نسخه مدل و آستانه
     result = predict_batch(artifact, df)
     row = result.iloc[0]
     return PredictionResponse(
@@ -134,6 +144,7 @@ def predict(customer: CustomerRecord):
     )
 
 
+# --- پیش‌بینی گروهی برای چند مشتری ---
 @app.post("/predict/batch")
 def predict_batch_endpoint(request: BatchRequest):
     """Score a batch of customers in one request."""

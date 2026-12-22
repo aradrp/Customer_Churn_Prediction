@@ -8,6 +8,7 @@ Everything here is designed to be fit ONLY inside cross-validation folds
 (i.e. as steps of a Pipeline / ColumnTransformer) so nothing is learned from
 data the model will later be evaluated on.
 """
+# --- ابزارهای مهندسی ویژگی و پیش‌پردازش ---
 from __future__ import annotations
 
 from typing import List, Optional
@@ -20,12 +21,14 @@ from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
+# --- شش سرویس جانبی قابل شمارش ---
 SERVICE_COLUMNS_YES_NO = [
     "OnlineSecurity", "OnlineBackup", "DeviceProtection",
     "TechSupport", "StreamingTV", "StreamingMovies",
 ]
 
 
+# --- مهندسی ویژگی‌های مشتری (Feature Engineering) ---
 class DomainFeatureEngineer(BaseEstimator, TransformerMixin):
     """
     Adds a handful of domain-specific engineered features on top of the raw
@@ -60,7 +63,7 @@ class DomainFeatureEngineer(BaseEstimator, TransformerMixin):
         self.service_columns = service_columns or SERVICE_COLUMNS_YES_NO
 
     def fit(self, X: pd.DataFrame, y=None):  # noqa: N803
-        # Stateless: nothing to learn. Validate expected columns exist.
+        # بررسی ستون‌های ورودی بدون یادگیری آماری
         missing = [c for c in ["tenure", "TotalCharges", "InternetService"] if c not in X.columns]
         if missing:
             raise ValueError(f"DomainFeatureEngineer missing required columns: {missing}")
@@ -70,21 +73,26 @@ class DomainFeatureEngineer(BaseEstimator, TransformerMixin):
     def transform(self, X: pd.DataFrame) -> pd.DataFrame:  # noqa: N803
         X = X.copy()
 
+        # میانگین هزینه ماهانه با جلوگیری از تقسیم بر صفر
         safe_tenure = X["tenure"].clip(lower=1)
         X["avg_charge_per_tenure_month"] = (X["TotalCharges"] / safe_tenure).replace([np.inf, -np.inf], np.nan)
 
+        # شمارش سرویس‌های جانبی فعال
         present_service_cols = [c for c in self.service_columns if c in X.columns]
         X["num_subscribed_services"] = (X[present_service_cols] == "Yes").sum(axis=1)
 
+        # وضعیت اینترنت و سابقه اشتراک حداکثر سه ماه
         X["has_internet"] = (X["InternetService"] != "No").astype(int)
         X["is_new_customer"] = (X["tenure"] <= 3).astype(int)
 
+        # گروه‌بندی مشتریان بر اساس سابقه اشتراک
         bins = [-1, 3, 12, 24, 48, np.inf]
         labels = ["0-3mo", "4-12mo", "13-24mo", "25-48mo", "49mo+"]
         X["tenure_bucket"] = pd.cut(X["tenure"], bins=bins, labels=labels).astype(str)
 
         return X
 
+    # نام ویژگی‌های خروجی
     def get_feature_names_out(self, input_features=None):
         base = list(input_features) if input_features is not None else []
         return base + [
@@ -93,6 +101,7 @@ class DomainFeatureEngineer(BaseEstimator, TransformerMixin):
         ]
 
 
+# --- پیش‌پردازش ویژگی‌های عددی و دسته‌ای ---
 def build_preprocessor(
     numerical_columns: List[str],
     categorical_columns: List[str],
@@ -113,11 +122,13 @@ def build_preprocessor(
         numeric column is harmless for trees. Set False to skip scaling
         (e.g. if you want a leaner tree-only pipeline).
     """
+    # جایگزینی مقادیر گمشده با میانه و استانداردسازی اختیاری
     numeric_steps = [("imputer", SimpleImputer(strategy="median"))]
     if scale_numeric:
         numeric_steps.append(("scaler", StandardScaler()))
     numeric_pipeline = Pipeline(numeric_steps)
 
+    # جایگزینی با پرتکرارترین مقدار و کدگذاری One-Hot
     categorical_pipeline = Pipeline([
         ("imputer", SimpleImputer(strategy="most_frequent")),
         # handle_unknown="ignore": at inference time an unseen category
@@ -127,6 +138,7 @@ def build_preprocessor(
         ("onehot", OneHotEncoder(handle_unknown="ignore")),
     ])
 
+    # ترکیب پیش‌پردازش دو گروه از ستون‌ها
     preprocessor = ColumnTransformer(
         transformers=[
             ("num", numeric_pipeline, numerical_columns),
@@ -137,6 +149,7 @@ def build_preprocessor(
     return preprocessor
 
 
+# --- ساخت Pipeline پیش‌پردازش و آموزش مدل ---
 def build_full_pipeline(
     estimator,
     numerical_columns: List[str],
@@ -156,6 +169,7 @@ def build_full_pipeline(
     numerical = list(numerical_columns)
     categorical = list(categorical_columns)
 
+    # افزودن ویژگی‌های جدید به ورودی مدل
     if use_domain_features:
         steps.append(("domain_features", DomainFeatureEngineer()))
         # engineered columns need to be added to the ColumnTransformer's column lists
@@ -163,6 +177,7 @@ def build_full_pipeline(
                                   "has_internet", "is_new_customer"]
         categorical = categorical + ["tenure_bucket"]
 
+    # اتصال پیش‌پردازش به طبقه‌بند
     preprocessor = build_preprocessor(numerical, categorical, scale_numeric=scale_numeric)
     steps.append(("preprocessor", preprocessor))
     steps.append(("classifier", estimator))
@@ -170,6 +185,7 @@ def build_full_pipeline(
     return Pipeline(steps)
 
 
+# --- ساخت زنجیره آموزش برای داده‌های نامتوازن ---
 def build_imbalanced_pipeline(
     estimator,
     numerical_columns: List[str],
@@ -203,6 +219,7 @@ def build_imbalanced_pipeline(
     numerical = list(numerical_columns)
     categorical = list(categorical_columns)
 
+    # افزودن ویژگی‌ها پیش از بازنمونه‌گیری
     if use_domain_features:
         steps.append(("domain_features", DomainFeatureEngineer()))
         numerical = numerical + ["avg_charge_per_tenure_month", "num_subscribed_services",
@@ -212,6 +229,7 @@ def build_imbalanced_pipeline(
     preprocessor = build_preprocessor(numerical, categorical, scale_numeric=scale_numeric)
     steps.append(("preprocessor", preprocessor))
 
+    # آموزش بدون بازنمونه‌گیری با امکان وزن‌دهی به کلاس‌ها
     if resampler in ("none", "class_weight"):
         steps.append(("classifier", estimator))
         return Pipeline(steps)
@@ -225,6 +243,7 @@ def build_imbalanced_pipeline(
             "Install it with `pip install imbalanced-learn` and re-run."
         ) from exc
 
+    # انتخاب بین SMOTE و افزایش تصادفی نمونه‌ها
     if resampler == "smote":
         sampler = SMOTE(random_state=random_state)
     elif resampler == "random_oversample":
@@ -232,6 +251,7 @@ def build_imbalanced_pipeline(
     else:
         raise ValueError(f"Unknown resampler '{resampler}'")
 
+    # بازنمونه‌گیری فقط هنگام آموزش مدل
     steps.append(("resample", sampler))
     steps.append(("classifier", estimator))
     return ImbPipeline(steps)

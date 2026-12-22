@@ -5,6 +5,7 @@ Inference utilities: load the saved production pipeline and score new
 customer records, returning churn probability, thresholded prediction, risk
 group, and a recommended business action.
 """
+# --- ابزارهای بارگذاری مدل و پیش‌بینی ---
 from __future__ import annotations
 
 import logging
@@ -20,11 +21,11 @@ from src.evaluate import recommended_action, risk_group
 
 logger = logging.getLogger(__name__)
 
+# --- مسیر مدل و فایل مشخصات آن ---
 DEFAULT_MODEL_PATH = Path("models/churn_pipeline.joblib")
 DEFAULT_METADATA_PATH = Path("models/model_metadata.joblib")
 
-# The exact raw feature columns the model was trained on (excludes
-# customerID and Churn). Used to validate incoming JSON/DataFrame requests.
+# --- ویژگی‌های ورودی مدل بدون شناسه و برچسب ریزش ---
 REQUIRED_INPUT_COLUMNS = [
     "gender", "SeniorCitizen", "Partner", "Dependents", "tenure",
     "PhoneService", "MultipleLines", "InternetService", "OnlineSecurity",
@@ -34,10 +35,12 @@ REQUIRED_INPUT_COLUMNS = [
 ]
 
 
+# --- خطای اعتبارسنجی ورودی ---
 class InputValidationError(Exception):
     """Raised when an inference request does not match the expected schema."""
 
 
+# --- مدل آموزش‌دیده، آستانه و مشخصات نسخه ---
 @dataclass
 class ModelArtifact:
     """Bundle of the fitted pipeline plus metadata needed for safe inference."""
@@ -48,6 +51,7 @@ class ModelArtifact:
     metrics_at_threshold: Dict[str, float]
 
 
+# --- بارگذاری مدل و تنظیمات ذخیره‌شده ---
 def load_model(
     model_path: str | Path = DEFAULT_MODEL_PATH,
     metadata_path: str | Path = DEFAULT_METADATA_PATH,
@@ -73,6 +77,7 @@ def load_model(
     )
 
 
+# --- اعتبارسنجی اطلاعات مشتریان ---
 def validate_input_records(records: List[Dict[str, Any]]) -> pd.DataFrame:
     """
     Validate a list of raw JSON customer records and convert to a DataFrame
@@ -91,14 +96,14 @@ def validate_input_records(records: List[Dict[str, Any]]) -> pd.DataFrame:
     if missing:
         raise InputValidationError(f"Missing required fields: {missing}")
 
-    # Coerce TotalCharges/MonthlyCharges to numeric; do not silently accept
-    # garbage strings that would break the imputer/scaler at transform time.
+    # تبدیل هزینه‌ها، سابقه و شاخص سالمندی به عدد
     for col in ["TotalCharges", "MonthlyCharges", "tenure", "SeniorCitizen"]:
         df[col] = pd.to_numeric(df[col], errors="coerce")
 
     return df[REQUIRED_INPUT_COLUMNS]
 
 
+# --- پیش‌بینی گروهی ریزش مشتریان ---
 def predict_batch(
     artifact: ModelArtifact,
     df: pd.DataFrame,
@@ -113,11 +118,14 @@ def predict_batch(
         customerID (if provided), probability, prediction, risk_group,
         recommended_action
     """
+    # محاسبه احتمال و اعمال آستانه تصمیم
     probabilities = artifact.pipeline.predict_proba(df)[:, 1]
     predictions = (probabilities >= artifact.threshold).astype(int)
+    # تعیین سطح ریسک و اقدام پیشنهادی
     risk_groups = [risk_group(p) for p in probabilities]
     actions = [recommended_action(r) for r in risk_groups]
 
+    # ساخت جدول نتایج پیش‌بینی
     result = pd.DataFrame({
         "probability": probabilities.round(4),
         "prediction": predictions,
@@ -129,6 +137,7 @@ def predict_batch(
     return result
 
 
+# --- پیش‌بینی ریزش یک مشتری ---
 def predict_single(artifact: ModelArtifact, record: Dict[str, Any]) -> Dict[str, Any]:
     """Score a single customer record (used by the FastAPI endpoint)."""
     df = validate_input_records([record])
@@ -144,6 +153,7 @@ def predict_single(artifact: ModelArtifact, record: Dict[str, Any]) -> Dict[str,
     }
 
 
+# --- تهیه گزارش ریسک به ترتیب نزولی احتمال ریزش ---
 def generate_final_risk_report(
     artifact: ModelArtifact,
     X: pd.DataFrame,
@@ -159,6 +169,7 @@ def generate_final_risk_report(
     scored.insert(1, "actual_churn", np.asarray(y_true))
     scored = scored.sort_values("probability", ascending=False).reset_index(drop=True)
 
+    # ذخیره گزارش در فایل CSV
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     scored.to_csv(output_path, index=False)
@@ -166,6 +177,7 @@ def generate_final_risk_report(
     return scored
 
 
+# --- پیش‌بینی از خط فرمان با ورودی JSON ---
 if __name__ == "__main__":
     import argparse
     import json

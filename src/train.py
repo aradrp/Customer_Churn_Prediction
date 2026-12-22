@@ -22,6 +22,7 @@ Usage
     python -m src.train --data data/raw/telco_churn.csv
     python -m src.train --synthetic   # no Kaggle download needed (demo mode)
 """
+# --- ابزارهای آموزش و ارزیابی مدل‌ها ---
 from __future__ import annotations
 
 import argparse
@@ -41,6 +42,7 @@ from sklearn.metrics import average_precision_score, roc_auc_score
 from sklearn.model_selection import RandomizedSearchCV, StratifiedKFold
 from sklearn.tree import DecisionTreeClassifier
 
+# --- توابع پردازش داده و پیش‌بینی پروژه ---
 from src.data import (
     RANDOM_SEED, TARGET_COLUMN, ID_COLUMN,
     audit_data, clean_data, get_feature_columns, load_raw_data,
@@ -54,12 +56,14 @@ from src.evaluate import (
 from src.features import build_full_pipeline
 from src.predict import ModelArtifact, generate_final_risk_report
 
+# --- تنظیمات ثبت رویدادها و تکرارپذیری ---
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 
 np.random.seed(RANDOM_SEED)
 
 
+# --- تعریف پنج مدل برای مقایسه اولیه ---
 def get_candidate_models(random_state: int = RANDOM_SEED) -> dict:
     """Model zoo: dummy baseline + 4 required model families."""
     return {
@@ -71,6 +75,7 @@ def get_candidate_models(random_state: int = RANDOM_SEED) -> dict:
     }
 
 
+# --- مقایسه مدل‌ها روی داده‌های اعتبارسنجی ---
 def compare_models(
     models: dict,
     X_train: pd.DataFrame,
@@ -83,12 +88,14 @@ def compare_models(
     """Fit each candidate on train, evaluate on validation. Returns a comparison table."""
     rows = []
     fitted = {}
+    # آموزش هر مدل و اندازه‌گیری زمان اجرا
     for name, estimator in models.items():
         pipeline = build_full_pipeline(estimator, numerical_columns, categorical_columns)
         start = time.perf_counter()
         pipeline.fit(X_train, y_train)
         fit_seconds = time.perf_counter() - start
 
+        # محاسبه احتمال ریزش و معیارهای ارزیابی
         val_proba = pipeline.predict_proba(X_val)[:, 1]
         metrics = evaluate_at_threshold(y_val, val_proba, threshold=0.5)
 
@@ -104,10 +111,12 @@ def compare_models(
         fitted[name] = pipeline
         logger.info("%-20s | val ROC-AUC=%.4f | val PR-AUC=%.4f", name, metrics.roc_auc, metrics.pr_auc)
 
+    # رتبه‌بندی مدل‌ها بر اساس ROC-AUC
     comparison = pd.DataFrame(rows).sort_values("val_roc_auc", ascending=False).reset_index(drop=True)
     return comparison, fitted
 
 
+# --- تنظیم ابرپارامترها (Hyperparameter Tuning) ---
 def tune_finalist(
     estimator_name: str,
     estimator,
@@ -120,9 +129,11 @@ def tune_finalist(
     random_state: int = RANDOM_SEED,
 ) -> RandomizedSearchCV:
     """RandomizedSearchCV over a finalist pipeline using StratifiedKFold."""
+    # اعتبارسنجی متقاطع پنج‌بخشی با حفظ نسبت کلاس‌ها
     pipeline = build_full_pipeline(estimator, numerical_columns, categorical_columns)
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=random_state)
 
+    # جست‌وجوی بهترین تنظیمات بر اساس ROC-AUC
     prefixed_params = {f"classifier__{k}": v for k, v in param_distributions.items()}
     search = RandomizedSearchCV(
         pipeline,
@@ -134,6 +145,7 @@ def tune_finalist(
         n_jobs=-1,
         refit=True,
     )
+    # اجرای جست‌وجو و آموزش مجدد بهترین مدل
     search.fit(X_train, y_train)
     logger.info(
         "%s tuned | best CV ROC-AUC=%.4f +/- %.4f | best params=%s",
@@ -143,6 +155,7 @@ def tune_finalist(
     return search
 
 
+# --- مقایسه روش‌های مدیریت عدم توازن کلاس‌ها ---
 def compare_imbalance_strategies(
     base_estimator_factory,
     X_train: pd.DataFrame,
@@ -159,11 +172,13 @@ def compare_imbalance_strategies(
     """
     from src.features import build_imbalanced_pipeline
 
+    # حالت پایه و وزن‌دهی به کلاس‌ها
     strategies = {
         "none": (base_estimator_factory(class_weight=None), "none"),
         "class_weight_balanced": (base_estimator_factory(class_weight="balanced"), "class_weight"),
     }
 
+    # افزودن روش‌های افزایش نمونه در صورت دسترسی
     try:
         import imblearn  # noqa: F401
         strategies["smote"] = (base_estimator_factory(class_weight=None), "smote")
@@ -174,6 +189,7 @@ def compare_imbalance_strategies(
         logger.warning("imbalanced-learn not installed; skipping SMOTE / RandomOverSampler comparison. "
                         "Install with `pip install imbalanced-learn` to enable.")
 
+    # آموزش و ارزیابی هر روش با آستانه ۰٫۵
     rows = []
     for strategy_name, (estimator, resampler_kind) in strategies.items():
         pipeline = build_imbalanced_pipeline(
@@ -204,7 +220,9 @@ def compare_imbalance_strategies(
     return pd.DataFrame(rows)
 
 
+# --- اجرای کامل فرایند آموزش و ارزیابی ---
 def run_training(data_path: str, use_synthetic: bool, output_dir: str = ".") -> None:
+    # آماده‌سازی پوشه‌های خروجی
     output_dir = Path(output_dir)
     models_dir = output_dir / "models"
     reports_dir = output_dir / "reports"
@@ -212,7 +230,7 @@ def run_training(data_path: str, use_synthetic: bool, output_dir: str = ".") -> 
     for d in (models_dir, reports_dir, processed_dir):
         d.mkdir(parents=True, exist_ok=True)
 
-    # ---- 1. Load & clean -------------------------------------------------
+    # --- ۱. بارگذاری، بررسی کیفیت و پاک‌سازی داده‌ها ---
     if use_synthetic:
         logger.info("Generating synthetic demo dataset (no Kaggle download required)...")
         raw_df = make_synthetic_telco_data(n_rows=5000, random_state=RANDOM_SEED)
@@ -226,22 +244,24 @@ def run_training(data_path: str, use_synthetic: bool, output_dir: str = ".") -> 
 
     df = clean_data(raw_df)
 
-    # ---- 2. Split ----------------------------------------------------------
+    # --- ۲. تقسیم و ذخیره داده‌های آموزش، اعتبارسنجی و آزمون ---
     train_df, val_df, test_df = split_data(df, random_state=RANDOM_SEED)
     train_df.to_csv(processed_dir / "train.csv", index=False)
     val_df.to_csv(processed_dir / "val.csv", index=False)
     test_df.to_csv(processed_dir / "test.csv", index=False)
 
+    # تعیین ستون‌های ورودی از روی داده‌های آموزش
     numerical_columns, categorical_columns = get_feature_columns(train_df)
     logger.info("Numerical columns: %s", numerical_columns)
     logger.info("Categorical columns: %s", categorical_columns)
 
+    # جداسازی ویژگی‌ها و برچسب ریزش
     feature_cols = numerical_columns + categorical_columns
     X_train, y_train = train_df[feature_cols], train_df[TARGET_COLUMN].values
     X_val, y_val = val_df[feature_cols], val_df[TARGET_COLUMN].values
     X_test, y_test = test_df[feature_cols], test_df[TARGET_COLUMN].values
 
-    # ---- 3. Compare baseline models -----------------------------------
+    # --- ۳. مقایسه اولیه مدل‌ها روی مجموعه اعتبارسنجی ---
     models = get_candidate_models()
     comparison_table, fitted_models = compare_models(
         models, X_train, y_train, X_val, y_val, numerical_columns, categorical_columns
@@ -249,10 +269,11 @@ def run_training(data_path: str, use_synthetic: bool, output_dir: str = ".") -> 
     comparison_table.to_csv(reports_dir / "model_comparison.csv", index=False)
     logger.info("\n%s", comparison_table.to_string(index=False))
 
-    # ---- 4. Tune the top two finalists (excluding dummy) ------------------
+    # --- ۴. تنظیم ابرپارامترهای دو مدل برتر ---
     finalists = [m for m in comparison_table["model"] if m != "dummy"][:2]
     logger.info("Finalists selected for tuning: %s", finalists)
 
+    # مقادیر پیشنهادی ابرپارامترهای هر مدل
     param_grids = {
         "random_forest": {
             "n_estimators": [200, 300, 400, 600],
@@ -273,6 +294,7 @@ def run_training(data_path: str, use_synthetic: bool, output_dir: str = ".") -> 
         },
     }
 
+    # اجرای جست‌وجو برای هر دو مدل
     tuned_results = {}
     for name in finalists:
         base_estimator = get_candidate_models()[name]
@@ -282,9 +304,10 @@ def run_training(data_path: str, use_synthetic: bool, output_dir: str = ".") -> 
         )
         tuned_results[name] = search
 
-    # ---- 5. Imbalance strategy comparison for the single best finalist ----
+    # --- ۵. مقایسه روش‌های متوازن‌سازی با مدل برتر اولیه ---
     best_finalist_name = finalists[0]
 
+    # بررسی پشتیبانی مدل از وزن‌دهی به کلاس‌ها
     def estimator_factory(class_weight=None, _name=best_finalist_name):
         base = get_candidate_models()[_name]
         if "class_weight" in base.get_params():
@@ -302,22 +325,23 @@ def run_training(data_path: str, use_synthetic: bool, output_dir: str = ".") -> 
     imbalance_table.to_csv(reports_dir / "imbalance_strategy_comparison.csv", index=False)
     logger.info("\n%s", imbalance_table.to_string(index=False))
 
-    # ---- 6. Select final model = best tuned finalist by validation ROC-AUC
+    # --- ۶. انتخاب مدل با بالاترین میانگین ROC-AUC در اعتبارسنجی متقاطع ---
     best_name, best_search = max(tuned_results.items(), key=lambda kv: kv[1].best_score_)
     final_pipeline = best_search.best_estimator_
     logger.info("Selected final model: %s (CV ROC-AUC=%.4f)", best_name, best_search.best_score_)
 
-    # ---- 7. Threshold optimization on validation set ----------------------
+    # --- ۷. انتخاب آستانه کم‌هزینه روی داده‌های اعتبارسنجی ---
     val_proba = final_pipeline.predict_proba(X_val)[:, 1]
     optimal_threshold, threshold_table = find_optimal_threshold(
         y_val, val_proba, fn_cost=DEFAULT_FN_COST, fp_cost=DEFAULT_FP_COST
     )
     threshold_table.to_csv(reports_dir / "threshold_search.csv", index=False)
 
+    # تحلیل حساسیت آستانه به هزینه خطاها
     sensitivity_table = cost_sensitivity_analysis(y_val, val_proba)
     sensitivity_table.to_csv(reports_dir / "cost_sensitivity_analysis.csv", index=False)
 
-    # ---- 8. Final, single evaluation on the held-out TEST set -------------
+    # --- ۸. ارزیابی نهایی روی مجموعه آزمون با آستانه ثابت ---
     test_proba = final_pipeline.predict_proba(X_test)[:, 1]
     test_metrics = evaluate_at_threshold(
         y_test, test_proba, threshold=optimal_threshold,
@@ -327,11 +351,11 @@ def run_training(data_path: str, use_synthetic: bool, output_dir: str = ".") -> 
     with open(reports_dir / "final_test_metrics.json", "w") as f:
         json.dump(test_metrics.as_dict(), f, indent=2)
 
-    # ---- 9. Interpretability: permutation importance -----------------------
+    # --- ۹. سنجش اهمیت ویژگی‌ها با جابه‌جایی مقادیر ---
     perm_importance = permutation_importance_report(final_pipeline, X_val, y_val, n_repeats=10)
     perm_importance.to_csv(reports_dir / "permutation_importance.csv", index=False)
 
-    # Native feature importance / coefficients where available
+    # استخراج اهمیت ویژگی‌ها یا ضرایب از خود مدل
     classifier = final_pipeline.named_steps["classifier"]
     try:
         preproc = final_pipeline.named_steps["preprocessor"]
@@ -349,11 +373,12 @@ def run_training(data_path: str, use_synthetic: bool, output_dir: str = ".") -> 
     except Exception as exc:
         logger.warning("Could not compute native feature importance: %s", exc)
 
-    # ---- 10. Save pipeline + metadata --------------------------------------
+    # --- ۱۰. ذخیره مدل آموزش‌دیده و مشخصات آن ---
     model_path = models_dir / "churn_pipeline.joblib"
     metadata_path = models_dir / "model_metadata.joblib"
     joblib.dump(final_pipeline, model_path)
 
+    # ثبت نسخه مدل، آستانه، هزینه‌ها و نتایج آزمون
     metadata = {
         "model_version": f"{best_name}-v1-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}",
         "trained_at": datetime.now(timezone.utc).isoformat(),
@@ -370,7 +395,7 @@ def run_training(data_path: str, use_synthetic: bool, output_dir: str = ".") -> 
     with open(reports_dir / "model_metadata.json", "w") as f:
         json.dump(metadata, f, indent=2, default=str)
 
-    # ---- 11. Final risk report / predictions.csv ---------------------------
+    # --- ۱۱. تهیه گزارش ریسک ریزش مشتریان ---
     artifact = ModelArtifact(
         pipeline=final_pipeline, threshold=optimal_threshold,
         model_version=metadata["model_version"], trained_at=metadata["trained_at"],
@@ -384,6 +409,7 @@ def run_training(data_path: str, use_synthetic: bool, output_dir: str = ".") -> 
     logger.info("Training complete. Artifacts saved to %s and %s", models_dir, reports_dir)
 
 
+# --- اجرای آموزش از خط فرمان ---
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train the Telco Churn model end-to-end")
     parser.add_argument("--data", type=str, default="data/raw/telco_churn.csv")

@@ -37,9 +37,7 @@ from src.train import compare_models, tune_finalist
 VAL_ONLY_PAYMENT_METHOD = "Payment method that only exists in validation"
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
+# --- ساخت داده آزمایشی برای شناسایی نشت داده ---
 @pytest.fixture(scope="module")
 def shifted_splits():
     """Train/val/test where validation looks very different from training."""
@@ -48,6 +46,7 @@ def shifted_splits():
     num_cols, cat_cols = get_feature_columns(train_df)
     feature_cols = num_cols + cat_cols
 
+    # تغییر عمدی توزیع داده‌های اعتبارسنجی
     val_df = val_df.copy()
     val_df["TotalCharges"] = val_df["TotalCharges"] * 10 + 10_000  # NaN stays NaN
     val_df["tenure"] = val_df["tenure"] + 100
@@ -68,9 +67,7 @@ def shifted_splits():
     }
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
+# --- استخراج آمار آموخته‌شده در پیش‌پردازش ---
 def _fitted_state(pipeline):
     """Pull the learned preprocessing state out of a fitted pipeline."""
     preprocessor = pipeline.named_steps["preprocessor"]
@@ -87,6 +84,7 @@ def _fitted_state(pipeline):
     }
 
 
+# --- محاسبه مستقل آمار مورد انتظار ---
 def _expected_state(X):
     """The same statistics, computed independently with pandas on rows X."""
     median_tc = X["TotalCharges"].median()
@@ -98,6 +96,7 @@ def _expected_state(X):
     }
 
 
+# --- مقایسه آمار و دسته‌های روش پرداخت ---
 def _states_equal(a, b):
     return (
         np.isclose(a["median_total_charges"], b["median_total_charges"], rtol=1e-9)
@@ -107,12 +106,14 @@ def _states_equal(a, b):
     )
 
 
+# --- تطبیق آمار مدل با مجموعه آموزش ---
 def _learned_only_from_train(pipeline, X_train, X_val):
     """True if the fitted state matches the train-only statistics, False if it
     matches anything else (for example train + validation pooled)."""
     return _states_equal(_fitted_state(pipeline), _expected_state(X_train))
 
 
+# --- ثبت شناسه ردیف‌های استفاده‌شده در آموزش ---
 class _FitIndexSpy(BaseEstimator, TransformerMixin):
     """Pass-through step that remembers which row labels it was fit on."""
 
@@ -124,6 +125,7 @@ class _FitIndexSpy(BaseEstimator, TransformerMixin):
         return X
 
 
+# --- شمارش نمونه‌های ورودی طبقه‌بند ---
 class _SampleCountingClassifier(DummyClassifier):
     """Classifier that records how many rows it was fit on."""
 
@@ -132,9 +134,7 @@ class _SampleCountingClassifier(DummyClassifier):
         return super().fit(X, y, sample_weight)
 
 
-# ---------------------------------------------------------------------------
-# The test data itself must be able to expose leakage
-# ---------------------------------------------------------------------------
+# --- بررسی تفاوت آمار آموزش با داده‌های ترکیبی ---
 def test_fixture_makes_train_only_and_pooled_statistics_clearly_different(shifted_splits):
     X_train, X_val = shifted_splits["X_train"], shifted_splits["X_val"]
     pooled = pd.concat([X_train, X_val], ignore_index=True)
@@ -146,9 +146,7 @@ def test_fixture_makes_train_only_and_pooled_statistics_clearly_different(shifte
     assert VAL_ONLY_PAYMENT_METHOD not in train_state["payment_methods"]
 
 
-# ---------------------------------------------------------------------------
-# Fitted state: train only
-# ---------------------------------------------------------------------------
+# --- بررسی یادگیری آمار فقط از داده‌های آموزش ---
 def test_pipeline_fit_on_train_learns_only_training_statistics(shifted_splits):
     s = shifted_splits
     pipeline = build_full_pipeline(LogisticRegression(max_iter=500), s["num_cols"], s["cat_cols"])
@@ -156,6 +154,7 @@ def test_pipeline_fit_on_train_learns_only_training_statistics(shifted_splits):
     assert _learned_only_from_train(pipeline, s["X_train"], s["X_val"])
 
 
+# --- تشخیص نشت عمدی با ترکیب آموزش و اعتبارسنجی ---
 def test_negative_control_leaky_fit_is_detected(shifted_splits):
     """If someone fits on train + validation, the check above must say so."""
     s = shifted_splits
@@ -169,6 +168,7 @@ def test_negative_control_leaky_fit_is_detected(shifted_splits):
     assert VAL_ONLY_PAYMENT_METHOD in _fitted_state(leaky)["payment_methods"]
 
 
+# --- بررسی ثابت ماندن آمار مدل پس از پیش‌بینی ---
 def test_predicting_on_new_data_does_not_change_fitted_state(shifted_splits):
     """transform/predict must never re-learn anything from the rows it scores."""
     s = shifted_splits
@@ -182,6 +182,7 @@ def test_predicting_on_new_data_does_not_change_fitted_state(shifted_splits):
     assert _states_equal(before, _fitted_state(pipeline))
 
 
+# --- مقایسه نتیجه پیش‌بینی تکی و گروهی ---
 def test_each_prediction_is_independent_of_the_other_rows_in_the_batch(shifted_splits):
     """Scoring a row alone or inside a batch must give the same probability.
 
@@ -200,9 +201,7 @@ def test_each_prediction_is_independent_of_the_other_rows_in_the_batch(shifted_s
     np.testing.assert_allclose(in_batch, alone, rtol=1e-9)
 
 
-# ---------------------------------------------------------------------------
-# The real code paths in src/train.py
-# ---------------------------------------------------------------------------
+# --- بررسی نشت داده هنگام مقایسه مدل‌ها ---
 def test_compare_models_fits_on_train_only(shifted_splits):
     s = shifted_splits
     models = {"logistic_regression": LogisticRegression(max_iter=500)}
@@ -212,6 +211,7 @@ def test_compare_models_fits_on_train_only(shifted_splits):
     assert _learned_only_from_train(fitted["logistic_regression"], s["X_train"], s["X_val"])
 
 
+# --- بررسی داده‌های آموزش مجدد پس از تنظیم ابرپارامترها ---
 def test_tune_finalist_refits_best_model_on_train_only(shifted_splits):
     s = shifted_splits
     search = tune_finalist(
@@ -221,9 +221,7 @@ def test_tune_finalist_refits_best_model_on_train_only(shifted_splits):
     assert _learned_only_from_train(search.best_estimator_, s["X_train"], s["X_val"])
 
 
-# ---------------------------------------------------------------------------
-# Cross-validation: every fold refits preprocessing on its own training rows
-# ---------------------------------------------------------------------------
+# --- بررسی جدایی ردیف‌های آموزش و اعتبارسنجی در هر بخش ---
 def test_cross_validation_never_fits_preprocessing_on_heldout_rows(shifted_splits):
     s = shifted_splits
     base = build_full_pipeline(LogisticRegression(max_iter=500), s["num_cols"], s["cat_cols"])
@@ -241,9 +239,7 @@ def test_cross_validation_never_fits_preprocessing_on_heldout_rows(shifted_split
         assert seen.isdisjoint(test_idx)
 
 
-# ---------------------------------------------------------------------------
-# Resampling (SMOTE / oversampling) happens inside the pipeline, train rows only
-# ---------------------------------------------------------------------------
+# --- محدود بودن بازنمونه‌گیری به داده‌های آموزش ---
 @pytest.mark.parametrize("resampler", ["smote", "random_oversample"])
 def test_resampling_only_touches_rows_the_pipeline_is_fit_on(shifted_splits, resampler):
     pytest.importorskip("imblearn")

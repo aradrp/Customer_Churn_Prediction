@@ -4,6 +4,7 @@ evaluate.py
 Metrics, threshold optimization, business-cost analysis, calibration, and
 explainability utilities for the Telco Customer Churn project.
 """
+# --- ابزارهای محاسبه معیارهای ارزیابی ---
 from __future__ import annotations
 
 import logging
@@ -20,10 +21,12 @@ from sklearn.metrics import (
 
 logger = logging.getLogger(__name__)
 
+# --- هزینه‌های فرضی منفی کاذب و مثبت کاذب ---
 DEFAULT_FN_COST = 500.0  # cost of missing a true churner (business default assumption)
 DEFAULT_FP_COST = 30.0   # cost of unnecessarily contacting a non-churner
 
 
+# --- ساختار نتایج ارزیابی مدل ---
 @dataclass
 class ClassificationMetrics:
     """Standard metric bundle at a fixed decision threshold."""
@@ -45,6 +48,7 @@ class ClassificationMetrics:
         return self.__dict__.copy()
 
 
+# --- ارزیابی مدل در یک آستانه مشخص ---
 def evaluate_at_threshold(
     y_true: np.ndarray,
     y_proba: np.ndarray,
@@ -64,16 +68,19 @@ def evaluate_at_threshold(
       - PR-AUC focuses on the positive (churn) class and is more sensitive to
         prevalence, which is informative in an imbalanced business problem.
     """
+    # تبدیل احتمال به برچسب و محاسبه ماتریس درهم‌ریختگی
     y_pred = (y_proba >= threshold).astype(int)
 
     tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
 
+    # میانگین زمان پیش‌بینی برای هر مشتری
     latency_ms = 0.0
     if measure_latency_model is not None and X_for_latency is not None:
         start = time.perf_counter()
         measure_latency_model.predict_proba(X_for_latency)
         latency_ms = (time.perf_counter() - start) * 1000.0 / max(len(X_for_latency), 1)
 
+    # محاسبه معیارهای طبقه‌بندی و کیفیت احتمال‌ها
     return ClassificationMetrics(
         threshold=threshold,
         accuracy=accuracy_score(y_true, y_pred),
@@ -88,6 +95,7 @@ def evaluate_at_threshold(
     )
 
 
+# --- محاسبه هزینه ریزش شناسایی‌نشده و تماس غیرضروری ---
 def expected_business_cost(
     y_true: np.ndarray,
     y_pred: np.ndarray,
@@ -107,6 +115,7 @@ def expected_business_cost(
     return float(fn * fn_cost + fp * fp_cost)
 
 
+# --- مقایسه هزینه و عملکرد در آستانه‌های مختلف ---
 def threshold_search(
     y_true: np.ndarray,
     y_proba: np.ndarray,
@@ -123,6 +132,7 @@ def threshold_search(
     -------
     pd.DataFrame sorted by expected_cost ascending, indexed by threshold.
     """
+    # بازه پیش‌فرض آستانه‌ها از ۰٫۰۵ تا ۰٫۹۵
     if thresholds is None:
         thresholds = np.round(np.arange(0.05, 0.951, 0.01), 3)
 
@@ -144,6 +154,7 @@ def threshold_search(
     return df.sort_values("expected_cost").reset_index(drop=True)
 
 
+# --- انتخاب کم‌هزینه‌ترین آستانه بررسی‌شده ---
 def find_optimal_threshold(
     y_true: np.ndarray,
     y_proba: np.ndarray,
@@ -161,6 +172,7 @@ def find_optimal_threshold(
     return best_threshold, table
 
 
+# --- تحلیل حساسیت آستانه به هزینه منفی کاذب ---
 def cost_sensitivity_analysis(
     y_true: np.ndarray,
     y_proba: np.ndarray,
@@ -187,6 +199,7 @@ def cost_sensitivity_analysis(
     return pd.DataFrame(rows)
 
 
+# --- تعیین سطح ریسک بر اساس احتمال ریزش ---
 def risk_group(probability: float) -> str:
     """Bucket a churn probability into a business-friendly risk group."""
     if probability >= 0.7:
@@ -196,6 +209,7 @@ def risk_group(probability: float) -> str:
     return "Low"
 
 
+# --- پیشنهاد اقدام متناسب با سطح ریسک ---
 def recommended_action(risk: str) -> str:
     """Map a risk group to a recommended retention action."""
     return {
@@ -205,6 +219,7 @@ def recommended_action(risk: str) -> str:
     }.get(risk, "Review manually")
 
 
+# --- سنجش اهمیت ویژگی‌ها با جابه‌جایی مقادیر ---
 def permutation_importance_report(
     model,
     X_val: pd.DataFrame,
@@ -230,6 +245,7 @@ def permutation_importance_report(
     return report
 
 
+# --- تفسیر پیش‌بینی‌ها با SHAP ---
 def shap_explanation(model, X_sample: pd.DataFrame, max_display: int = 15):
     """
     Compute SHAP values for a fitted pipeline on a sample of rows.
@@ -250,12 +266,14 @@ def shap_explanation(model, X_sample: pd.DataFrame, max_display: int = 15):
         )
         return None
 
+    # استخراج پیش‌پردازش و طبقه‌بند از مدل
     preprocessor = model.named_steps.get("preprocessor")
     classifier = model.named_steps.get("classifier")
     if preprocessor is None or classifier is None:
         logger.warning("Model does not expose 'preprocessor'/'classifier' steps; skipping SHAP.")
         return None
 
+    # تبدیل داده‌های نمونه به ورودی طبقه‌بند
     domain_features = model.named_steps.get("domain_features")
     X_for_preprocessor = domain_features.transform(X_sample) if domain_features is not None else X_sample
     X_transformed = preprocessor.transform(X_for_preprocessor)
@@ -263,16 +281,19 @@ def shap_explanation(model, X_sample: pd.DataFrame, max_display: int = 15):
     if hasattr(X_transformed, "toarray"):
         X_transformed = X_transformed.toarray()
 
+    # بازیابی نام ویژگی‌ها پس از کدگذاری
     try:
         feature_names = preprocessor.get_feature_names_out()
     except Exception:
         feature_names = [f"f{i}" for i in range(X_transformed.shape[1])]
 
+    # محاسبه سهم هر ویژگی در پیش‌بینی
     explainer = shap.Explainer(classifier, X_transformed, feature_names=feature_names)
     shap_values = explainer(X_transformed)
     return shap_values
 
 
+# --- برآورد فاصله اطمینان معیار با بوت‌استرپ ---
 def bootstrap_metric_ci(
     y_true: np.ndarray,
     y_proba: np.ndarray,
@@ -298,6 +319,7 @@ def bootstrap_metric_ci(
     y_proba = np.asarray(y_proba)
     n = len(y_true)
 
+    # نمونه‌گیری با جایگذاری و حذف نمونه‌های تک‌کلاسه
     scores = []
     for _ in range(n_bootstrap):
         idx = rng.integers(0, n, n)
@@ -306,6 +328,7 @@ def bootstrap_metric_ci(
             continue
         scores.append(metric_fn(y_t, y_p))
 
+    # تعیین کران‌های فاصله اطمینان با صدک‌ها
     scores = np.array(scores)
     lower_pct = (1 - ci) / 2 * 100
     upper_pct = (1 + ci) / 2 * 100
@@ -316,6 +339,7 @@ def bootstrap_metric_ci(
     )
 
 
+# --- مقایسه عملکرد مدل در زیرگروه‌های مشتریان ---
 def subgroup_metrics(
     df: pd.DataFrame,
     y_true_col: str,
@@ -335,6 +359,7 @@ def subgroup_metrics(
         n = len(sub)
         y_t = sub[y_true_col].values
         y_p = sub[y_pred_col].values
+        # محاسبه نرخ مثبت و منفی کاذب در هر گروه
         tn, fp, fn, tp = confusion_matrix(y_t, y_p, labels=[0, 1]).ravel()
         fpr = fp / (fp + tn) if (fp + tn) > 0 else np.nan
         fnr = fn / (fn + tp) if (fn + tp) > 0 else np.nan
