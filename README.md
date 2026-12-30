@@ -28,9 +28,11 @@ read from the files in `reports/`, produced by `python -m src.train` on that dat
 5. **Explains the model** with logistic-regression coefficients, permutation
    importance and SHAP, plus a look at true-positive / false-positive /
    false-negative examples.
-6. **Shows it in a Persian dashboard** (Streamlit): score one customer and see
+6. **Estimates when customers leave** with survival analysis (Kaplan-Meier, Cox).
+7. **Audits fairness** by gender and age group.
+8. **Shows it in a Persian dashboard** (Streamlit): score one customer and see
    why, build a call list, and try different campaign costs.
-7. **Serves predictions** through a FastAPI app and writes `predictions.csv`
+9. **Serves predictions** through a FastAPI app and writes `predictions.csv`
    with probability, risk group and a recommended action per customer.
 
 ---
@@ -136,7 +138,7 @@ only a targeted campaign pays off.
 |---|---|---|---|---|
 | none | 0.8369 | 0.6434 | 0.6827 | 0.5053 |
 | class_weight_balanced | 0.8369 | 0.6434 | 0.6827 | 0.5053 |
-| smote | 0.8357 | 0.6318 | 0.6054 | 0.6441 |
+| smote | 0.8361 | 0.6334 | 0.6087 | 0.6477 |
 | random_oversample | 0.8374 | 0.6342 | 0.5303 | 0.7794 |
 
 `class_weight_balanced` is identical to `none` because
@@ -231,6 +233,61 @@ Further findings:
 - **Same drivers**: the 1D-CNN also relies mostly on `tenure`, `TotalCharges` and
   `Contract` (`reports/figures/deep_permutation_importance.png`).
 
+### When do customers leave? (`python -m src.survival`)
+
+The classifier says *who* is likely to leave; survival analysis adds *when*.
+`tenure` is the time observed, and customers who are still here count as "at least
+this long". Fitted on the training set, checked on the test set.
+
+![Survival curves](reports/figures/survival_curves.png)
+
+| Contract | Still here after 12 months | 24 months | 48 months |
+|---|---|---|---|
+| Month-to-month | 70.0% | 57.5% | 39.1% |
+| One year | 99.4% | 98.5% | 92.4% |
+| Two year | 100% | 100% | 99.6% |
+
+- **The first six months are the critical period.** Month-to-month customers leave at
+  4.3% per month in months 1–6, and at 1.5–2.0% per month from month 7 to 48. One-year
+  customers leave mostly late: 1.0% per month after month 48.
+- **Cox model** (hazard ratio above 1 = leaves faster): mailed check 1.95 and electronic
+  check 1.91 (against automatic payment), fiber optic 1.50 (against DSL), tech support
+  0.67, online security 0.56. Gender and being a senior citizen show no clear effect once the
+  other attributes are included.
+- **Quality on the test set:** C-index 0.851 [0.833, 0.870]. Predicted and observed
+  survival agree well in three of four risk groups. For the riskiest quarter the
+  model is somewhat too pessimistic (24 months: 34% predicted, 40% observed).
+- **Outlook:** a current month-to-month customer has on average a 25% chance of leaving within
+  12 months, against 8% (one year) and 2% (two years).
+
+The contract breaks the Cox assumption of a constant effect, so each contract type
+gets its own baseline curve. Several other effects also change over time
+(`assumption_p` in `reports/survival_hazard_ratios.csv`); their ratios are averages.
+
+### Is the model fair? (`python -m src.fairness`)
+
+The final model on the test set, by group (differences with 95% bootstrap intervals
+are in `reports/fairness_differences.csv`):
+
+| Group | Customers | Real churn | Contacted | Churners found | Contacted without need | ROC-AUC |
+|---|---|---|---|---|---|---|
+| Women | 529 | 27.0% | 77.9% | 99.3% | 70.0% | 0.853 |
+| Men | 528 | 25.9% | 75.8% | 100% | 67.3% | 0.856 |
+| Seniors | 169 | 44.4% | 94.7% | 100% | 90.4% | 0.779 |
+| Non-seniors | 888 | 23.1% | 73.4% | 99.5% | 65.6% | 0.857 |
+
+- **Women and men:** no clear difference in any metric.
+- **Seniors:** contacted more often (+21 points [17, 26]), including loyal seniors
+  (+25 points [17, 32]). They really do churn almost twice as often, and their
+  probabilities are not clearly too high or too low. But the model ranks seniors
+  less well (ROC-AUC −0.08 [−0.16, −0.01]).
+- **Removing gender and age from the inputs barely helps:** the gap in unnecessary contacts
+  only falls from 25 to 23 points, because contract, internet type and payment method carry
+  the same information. ROC-AUC changes by −0.0014 [−0.0029, 0.0001].
+
+Here a contact means a helpful offer, so contacting seniors more often is a small harm.
+The same model must not be used to refuse a service or raise a price.
+
 ### Data quality
 
 11 customers have a blank `TotalCharges`; all of them have `tenure = 0`
@@ -307,10 +364,13 @@ telco-churn-project/
 ├── data/raw/                 # put telco_churn.csv here
 ├── data/processed/           # frozen train / val / test splits
 ├── notebooks/                # 01 audit · 02 EDA · 03 modeling · 04 decision analysis · 05 deep learning
+│                             # 06 survival and fairness
 ├── src/                      # data.py · features.py · evaluate.py · predict.py · train.py
 │                             # deep_models.py (networks) · train_deep.py (experiments)
 │                             # business.py (campaign cost) · explain.py (per-customer reasons)
+│                             # survival.py (when customers leave) · fairness.py (audit by group)
 ├── tests/                    # data · pipeline · leakage · deep models · business · explain · dashboard
+│                             # survival · fairness
 ├── models/                   # fitted pipeline + metadata (joblib)
 ├── reports/                  # metrics tables and figures
 ├── dashboard.py              # Streamlit dashboard (Persian)
@@ -339,10 +399,12 @@ Download `WA_Fn-UseC_-Telco-Customer-Churn.csv` from Kaggle and save it as
 ```bash
 python -m src.train --data data/raw/telco_churn.csv   # train, tune, pick threshold, write reports
 python -m src.train_deep                              # train and compare the neural networks (2-3 min, CPU only)
+python -m src.survival                                # when do customers leave?
+python -m src.fairness                                # audit by gender and age group
 pytest tests/ -v                                      # run the tests
 streamlit run dashboard.py                            # open the Persian dashboard
 uvicorn api:app --reload --port 8000                  # serve predictions
-jupyter notebook notebooks/01_data_audit.ipynb        # run notebooks 01 → 05 in order
+jupyter notebook notebooks/01_data_audit.ipynb        # run notebooks 01 → 06 in order
 ```
 
 (`python -m src.train --synthetic` generates a schema-compatible fake dataset,
@@ -403,5 +465,12 @@ than copying `models/*.joblib` across environments.
   1D-CNN also depends on the column order, which has no meaning here.
 - **CV scores are slightly optimistic** (no nested CV); the test set is the
   reference.
-- **Fairness is not audited.** `subgroup_metrics` is demonstrated for contract
-  type only; a full audit by gender, senior-citizen status, etc. is still needed.
+- **Survival curves depend on how the data was collected.** The dataset is one snapshot, and
+  its description says churners left "within the last month". If customers who left earlier
+  are missing, real survival is lower than shown. Comparisons between groups are
+  safer than the absolute percentages.
+- **Attributes are known only at the end.** Long-standing customers had more time to add
+  services or sign a longer contract, so part of the "protective" effect of services and contracts
+  comes from staying long, not the other way round.
+- **The fairness audit covers gender and age group only**, with 169 seniors in the test set, so
+  smaller differences could stay unnoticed.
