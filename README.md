@@ -271,8 +271,8 @@ are in `reports/fairness_differences.csv`):
 
 | Group | Customers | Real churn | Contacted | Churners found | Contacted without need | ROC-AUC |
 |---|---|---|---|---|---|---|
-| Women | 529 | 27.0% | 77.9% | 99.3% | 70.0% | 0.853 |
-| Men | 528 | 25.9% | 75.8% | 100% | 67.3% | 0.856 |
+| Women | 529 | 27.0% | 77.9% | 99.3% | 69.9% | 0.853 |
+| Men | 528 | 25.9% | 75.8% | 100% | 67.3% | 0.855 |
 | Seniors | 169 | 44.4% | 94.7% | 100% | 90.4% | 0.779 |
 | Non-seniors | 888 | 23.1% | 73.4% | 99.5% | 65.6% | 0.857 |
 
