@@ -70,6 +70,25 @@ def test_weaker_offer_raises_the_threshold(app):
     assert float(_metric(app, "آستانه تصمیم")) > before
 
 
+# --- سناریو: احتمال جدید و قبض باید با تغییر انتخاب‌شده عوض شوند ---
+def test_what_if_scenario_changes_probability_and_bill(app):
+    pills = _widget(app.pills, "تغییرهایی که به مشتری پیشنهاد می‌دهید")
+    pills.set_value([]).run()
+    assert _metric(app, "احتمال پس از تغییر") == _metric(app, "احتمال ریزش")
+    bill = _metric(app, "قبض ماهانه")
+
+    pills = _widget(app.pills, "تغییرهایی که به مشتری پیشنهاد می‌دهید")
+    pills.set_value(["two_year_contract"]).run()
+    assert not app.exception
+    assert int(_metric(app, "احتمال پس از تغییر").rstrip("%")) < int(_metric(app, "احتمال ریزش").rstrip("%"))
+    assert _metric(app, "قبض ماهانه") == bill
+
+
+# --- نمایش نرخ ریزش چهار گروه مشتری ---
+def test_every_segment_is_shown(app):
+    assert sum(m.label.startswith("ریزش: ") for m in app.metric) == 4
+
+
 # --- مشتری بدون اینترنت و تلفن ---
 def test_customer_without_internet_or_phone(app):
     _widget(app.selectbox, "نوع اینترنت").set_value("No")
@@ -88,7 +107,9 @@ def test_uploaded_csv_is_scored_or_rejected(app, tmp_path):
     raw.to_csv(tmp_path / "good.csv", index=False)
     raw.drop(columns="Contract").to_csv(tmp_path / "bad.csv", index=False)
 
-    assert dashboard["score_upload"](tmp_path / "good.csv")["probability"].between(0, 1).all()
+    scored = dashboard["score_upload"](tmp_path / "good.csv")
+    assert scored["probability"].between(0, 1).all()
+    assert scored["segment"].isin(dashboard["SEGMENT_LABELS"]).all()
     with pytest.raises(InputValidationError, match="Contract"):
         dashboard["score_upload"](tmp_path / "bad.csv")
 

@@ -3,6 +3,9 @@
 Predicts which telecom customers are likely to cancel, explains why, and
 recommends an action based on **estimated business cost, not accuracy**.
 
+**[Open the live dashboard](https://aradrp.github.io/Customer_Churn_Prediction/)** (in Persian, nothing to install;
+the first visit takes a minute or two because Python itself runs in your browser).
+
 Trained and evaluated on the real
 [Kaggle Telco Customer Churn dataset](https://www.kaggle.com/datasets/blastchar/telco-customer-churn):
 **7,043 customers, 21 columns, 26.5% churn rate.** Every number below is
@@ -30,10 +33,14 @@ read from the files in `reports/`, produced by `python -m src.train` on that dat
    false-negative examples.
 6. **Estimates when customers leave** with survival analysis (Kaplan-Meier, Cox).
 7. **Audits fairness** by gender and age group.
-8. **Shows it in a Persian dashboard** (Streamlit): score one customer and see
-   why, build a call list, and try different campaign costs.
-9. **Serves predictions** through a FastAPI app and writes `predictions.csv`
-   with probability, risk group and a recommended action per customer.
+8. **Groups customers** with K-Means and suggests an offer for each group.
+9. **Answers "what if ...?"**: how the predicted risk changes with another contract,
+   an extra service or automatic payment.
+10. **Shows it in a Persian dashboard** (Streamlit), locally or [online](https://aradrp.github.io/Customer_Churn_Prediction/):
+    score one customer and see why, try what-if scenarios, build a call list, compare
+    customer groups, and try different campaign costs.
+11. **Serves predictions** through a FastAPI app and writes `predictions.csv`
+    with probability, risk group and a recommended action per customer.
 
 ---
 
@@ -288,6 +295,42 @@ are in `reports/fairness_differences.csv`):
 Here a contact means a helpful offer, so contacting seniors more often is a small harm.
 The same model must not be used to refuse a service or raise a price.
 
+### What should we offer, and to whom? (`python -m src.segments`)
+
+K-Means groups the training customers by `tenure` and `MonthlyCharges` only; `Churn` is not
+used. Four groups separate best (silhouette 0.480, against 0.414–0.446 for 2, 3, 5, 6 or 7 groups) and are
+found again on resampled customers (adjusted Rand index 0.985). On the test set:
+
+![Customer segments](reports/figures/customer_segments.png)
+
+| Group | Customers | Median tenure | Median bill | Churn | Share of churners | Share of lost revenue | Suggested offer |
+|---|---|---|---|---|---|---|---|
+| New, high bill | 357 | 13 months | $80 | 49.9% | 64% | 70% | One-year contract with a discount, free tech support at the start |
+| New, low bill | 236 | 8 months | $25 | 24.2% | 20% | 10% | Welcome message, help with automatic payment |
+| Long-standing, high bill | 291 | 61 months | $94 | 12.7% | 13% | 18% | Loyalty reward, bill review |
+| Long-standing, low bill | 173 | 51 months | $25 | 4.6% | 3% | 2% | None needed |
+
+The model says *who* to contact, the group says *what* to offer. The groups are practical
+slices rather than natural clusters, and the offers have not been tested on real customers.
+
+### What if ...? (`python -m src.whatif`)
+
+Each scenario changes one attribute and scores the customer again. Added services also raise
+the bill by their usual price (about $5 a month, learned from the training set). Average over the test
+customers who could get the offer:
+
+| Change | Eligible customers | Risk before | Risk after | Change (points) |
+|---|---|---|---|---|
+| Two-year contract | 807 | 34.3% | 15.6% | −18.7 |
+| One-year contract | 583 | 43.2% | 29.1% | −14.1 |
+| Tech support | 542 | 41.8% | 35.4% | −6.5 |
+| Online security | 528 | 42.3% | 36.6% | −5.7 |
+| Automatic payment | 598 | 34.7% | 30.7% | −3.9 |
+| Online backup | 483 | 40.2% | 37.7% | −2.5 |
+
+This is what the *model* expects, not proof of cause and effect: customers who chose a long
+contract were probably more loyal to begin with. Only an experiment can show the real effect.
+
 ### Data quality
 
 11 customers have a blank `TotalCharges`; all of them have `tenure = 0`
@@ -364,13 +407,15 @@ telco-churn-project/
 ├── data/raw/                 # put telco_churn.csv here
 ├── data/processed/           # frozen train / val / test splits
 ├── notebooks/                # 01 audit · 02 EDA · 03 modeling · 04 decision analysis · 05 deep learning
-│                             # 06 survival and fairness
+│                             # 06 survival and fairness · 07 segments and what-if
 ├── src/                      # data.py · features.py · evaluate.py · predict.py · train.py
 │                             # deep_models.py (networks) · train_deep.py (experiments)
 │                             # business.py (campaign cost) · explain.py (per-customer reasons)
 │                             # survival.py (when customers leave) · fairness.py (audit by group)
+│                             # segments.py (K-Means groups) · whatif.py (scenarios)
 ├── tests/                    # data · pipeline · leakage · deep models · business · explain · dashboard
-│                             # survival · fairness
+│                             # survival · fairness · segments · what-if · web
+├── web/                      # builds the online dashboard (GitHub Pages)
 ├── models/                   # fitted pipeline + metadata (joblib)
 ├── reports/                  # metrics tables and figures
 ├── dashboard.py              # Streamlit dashboard (Persian)
@@ -401,16 +446,32 @@ python -m src.train --data data/raw/telco_churn.csv   # train, tune, pick thresh
 python -m src.train_deep                              # train and compare the neural networks (2-3 min, CPU only)
 python -m src.survival                                # when do customers leave?
 python -m src.fairness                                # audit by gender and age group
+python -m src.segments                                # customer groups
+python -m src.whatif                                  # average effect of each what-if scenario
 pytest tests/ -v                                      # run the tests
 streamlit run dashboard.py                            # open the Persian dashboard
 uvicorn api:app --reload --port 8000                  # serve predictions
-jupyter notebook notebooks/01_data_audit.ipynb        # run notebooks 01 → 06 in order
+jupyter notebook notebooks/01_data_audit.ipynb        # run notebooks 01 → 07 in order
 ```
 
 (`python -m src.train --synthetic` generates a schema-compatible fake dataset,
 only for smoke-testing without the Kaggle file; it is not used for any result here.)
 
 ![Dashboard](reports/figures/dashboard.jpg)
+
+### The online dashboard
+
+The [online version](https://aradrp.github.io/Customer_Churn_Prediction/) is the same `dashboard.py`. It runs with
+[stlite](https://github.com/whitphx/stlite) (Streamlit in the browser), so there is no server, and a CSV
+file that a visitor uploads never leaves their computer. The browser has another
+scikit-learn version, so `web/start.py` fits the final model again on the same training data and stops
+if any test probability differs from the saved model by more than 0.001. After every push to `main`,
+GitHub Actions runs the tests and then publishes the site. To build it locally:
+
+```bash
+python web/build.py
+python -m http.server -d site 8600        # open http://localhost:8600
+```
 
 The best network is saved in the same format as the main model, so it can score
 customers from a JSON file (a list of records like the one below):
@@ -472,5 +533,7 @@ than copying `models/*.joblib` across environments.
 - **Attributes are known only at the end.** Long-standing customers had more time to add
   services or sign a longer contract, so part of the "protective" effect of services and contracts
   comes from staying long, not the other way round.
+- **Offers and what-if effects are untested.** They follow from the model and the group profiles;
+  a randomised experiment is needed before spending a real budget on them.
 - **The fairness audit covers gender and age group only**, with 169 seniors in the test set, so
   smaller differences could stay unnoticed.

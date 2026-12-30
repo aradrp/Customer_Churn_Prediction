@@ -7,8 +7,6 @@ from src.data import TARGET_COLUMN, clean_data, get_feature_columns, make_synthe
 from src.explain import explain_customer, source_column
 from src.features import build_full_pipeline
 
-pytest.importorskip("shap")
-
 
 @pytest.fixture(scope="module")
 def fitted():
@@ -24,6 +22,20 @@ def test_contributions_add_up_to_the_model_score(fitted):
     customer, background = X.iloc[[5]], X.iloc[100:200]
     expected = pipeline.decision_function(customer)[0] - pipeline.decision_function(background).mean()
     assert explain_customer(pipeline, customer, background).sum() == pytest.approx(expected, abs=1e-6)
+
+
+# --- فرمول مستقیم باید با کتابخانه SHAP یکی باشد ---
+def test_direct_formula_equals_the_shap_library(fitted):
+    shap = pytest.importorskip("shap")
+    pipeline, X = fitted
+    encode = lambda rows: np.asarray(pipeline[:-1].transform(rows))
+    masker = shap.maskers.Independent(encode(X.iloc[100:200]), max_samples=100)
+    values = shap.Explainer(pipeline.named_steps["classifier"], masker)(encode(X.iloc[[5]])).values[0]
+    names = pipeline.named_steps["preprocessor"].get_feature_names_out()
+    ours = explain_customer(pipeline, X.iloc[[5]], X.iloc[100:200])
+    for column in ours.index:
+        library = sum(v for v, name in zip(values, names) if source_column(name, list(X.columns)) == column)
+        assert ours[column] == pytest.approx(library, abs=1e-6)
 
 
 # --- بررسی جهت اثر نوع قرارداد ---

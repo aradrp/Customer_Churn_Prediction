@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="fa" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>پیش‌بینی ریزش مشتری</title>
+  <meta name="description" content="داشبورد پیش‌بینی ریزش مشتریان مخابراتی">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@1.16.0/build/stlite.css">
+  <style>
+    #note {position: fixed; inset: auto 0 0 0; z-index: 10; padding: 14px 20px; direction: rtl; text-align: center;
+           font: 16px/1.8 "Segoe UI", Tahoma, sans-serif; color: #1c2b3a; background: #e8f1fc;}
+  </style>
+</head>
+<body>
+  <div id="note">داشبورد در حال آماده شدن است. بار اول، بسته به سرعت اینترنت، ممکن است یک تا دو دقیقه طول بکشد.</div>
+  <div id="root"></div>
+  <script type="module">
+    const note = document.getElementById("note"), root = document.getElementById("root");
+    // در مرورگر فارسی، Streamlit اسلایدرها را برعکس می‌کشد؛ راست‌چین بودن صفحه را خود داشبورد تنظیم می‌کند
+    for (const [key, value] of [["language", "en-US"], ["languages", ["en-US"]]])
+      Object.defineProperty(navigator, key, {get: () => value});
+    // پس از نمایش اولین نتیجه، پیام انتظار برداشته می‌شود
+    new MutationObserver((_, observer) => {
+      if (root.querySelector('[data-testid="stMetric"]')) { note.remove(); observer.disconnect(); }
+    }).observe(root, {childList: true, subtree: true});
+    try {
+      const {mount} = await import("https://cdn.jsdelivr.net/npm/@stlite/browser@1.16.0/build/stlite.js");
+      mount({
+        entrypoint: "start.py",
+        requirements: ["scikit-learn", "altair"],
+        archives: [{url: "./app.zip", format: "zip"}],
+        streamlitConfig: {"theme.base": "light", "theme.primaryColor": "#257de0", "client.toolbarMode": "viewer"},
+      }, root);
+    } catch (error) {
+      console.error(error);
+      note.textContent = "بارگذاری داشبورد انجام نشد. اتصال اینترنت را بررسی و صفحه را دوباره باز کنید.";
+    }
+  </script>
+</body>
+</html>

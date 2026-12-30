@@ -43,16 +43,19 @@ def explain_customer(pipeline, customer: pd.DataFrame, background: pd.DataFrame)
     log-odds, and the values add up to the customer's log-odds minus the
     average log-odds of the background. Sorted by absolute size.
     """
-    import shap
-
-    transform = pipeline[:-1].transform
+    transform, classifier = pipeline[:-1].transform, pipeline.named_steps["classifier"]
     encoded_names = pipeline.named_steps["preprocessor"].get_feature_names_out()
 
     def dense(rows):
         encoded = transform(rows)
         return encoded.toarray() if hasattr(encoded, "toarray") else encoded
 
-    masker = shap.maskers.Independent(dense(background), max_samples=len(background))
-    values = shap.Explainer(pipeline.named_steps["classifier"], masker)(dense(customer)).values[0]
+    if hasattr(classifier, "coef_"):
+        # برای مدل خطی، مقدار SHAP دقیقاً برابر ضریب ضرب در فاصله از میانگین است
+        values = classifier.coef_[0] * (dense(customer)[0] - dense(background).mean(axis=0))
+    else:
+        import shap
+        masker = shap.maskers.Independent(dense(background), max_samples=len(background))
+        values = shap.Explainer(classifier, masker)(dense(customer)).values[0]
     sources = [source_column(name, list(customer.columns)) for name in encoded_names]
     return pd.Series(values).groupby(sources).sum().sort_values(key=abs, ascending=False)
