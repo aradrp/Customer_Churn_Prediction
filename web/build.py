@@ -33,9 +33,9 @@ def model_spec() -> dict:
     pipeline = load_model(ROOT / "models/churn_pipeline.joblib", ROOT / "models/model_metadata.joblib").pipeline
     (_, _, numerical), (_, _, categorical) = pipeline.named_steps["preprocessor"].transformers
     test = pd.read_csv(ROOT / "data/processed/test.csv")
-    params = pipeline.named_steps["classifier"].get_params()
+    classifier = pipeline.named_steps["classifier"]
     return {
-        "classifier": {name: params[name] for name in ("C", "max_iter", "random_state")},
+        "classifier": {name: getattr(classifier, name) for name in ("C", "max_iter", "random_state")},
         # ستون‌های ساخته‌شده را خود Pipeline اضافه می‌کند
         "numerical_columns": [c for c in numerical if c in REQUIRED_INPUT_COLUMNS],
         "categorical_columns": [c for c in categorical if c in REQUIRED_INPUT_COLUMNS],
