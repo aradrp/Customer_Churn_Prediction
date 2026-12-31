@@ -46,7 +46,8 @@ def model_spec() -> dict:
 def build(site: Path) -> None:
     site.mkdir(parents=True, exist_ok=True)
     shutil.copy(ROOT / "web/index.html", site / "index.html")
-    with zipfile.ZipFile(site / "app.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+    # نرم‌افزارهای مدیریت دانلود فایل zip. را از مرورگر می‌گیرند و داشبورد باز نمی‌شود؛ پس پسوند دیگری دارد
+    with zipfile.ZipFile(site / "app.data", "w", zipfile.ZIP_DEFLATED) as archive:
         archive.write(ROOT / "web/start.py", "start.py")
         for name in FILES:
             archive.write(ROOT / name, name)

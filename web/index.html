@@ -28,7 +28,7 @@
       mount({
         entrypoint: "start.py",
         requirements: ["scikit-learn", "altair"],
-        archives: [{url: "./app.zip", format: "zip"}],
+        archives: [{url: "./app.data", format: "zip"}],
         streamlitConfig: {"theme.base": "light", "theme.primaryColor": "#257de0", "client.toolbarMode": "viewer"},
       }, root);
     } catch (error) {

@@ -240,7 +240,7 @@ def customer_tab(settings: dict) -> None:
         "مشتری با ریسک متوسط": ranked.iloc[len(ranked) // 3],
         "مشتری وفادار": ranked.iloc[-len(ranked) // 10],
     }
-    chosen = st.selectbox("شروع از یک نمونه واقعی (داده آزمون)", list(samples))
+    chosen = st.selectbox("شروع از یک مشتری نمونه (داده آزمون)", list(samples))
     record = customer_form(samples[chosen], key=chosen)
 
     customer = validate_input_records([record])

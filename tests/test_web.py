@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def site(tmp_path_factory):
     folder = tmp_path_factory.mktemp("site")
     runpy.run_path(str(ROOT / "web/build.py"))["build"](folder)
-    with zipfile.ZipFile(folder / "app.zip") as archive:
+    with zipfile.ZipFile(folder / "app.data") as archive:
         archive.extractall(folder / "app")
     return folder
 
@@ -47,6 +47,9 @@ def test_packaged_dashboard_runs_on_its_own(site, monkeypatch):
 
 # --- هر ماژولی که داشبورد لازم دارد باید در بسته باشد ---
 def test_package_contains_every_imported_module(site):
+    # صفحه باید همین بسته را بخواهد و پسوند آن zip نباشد تا نرم‌افزار دانلود آن را نگیرد
+    assert 'url: "./app.data"' in (site / "index.html").read_text(encoding="utf-8")
+    assert not list(site.glob("*.zip"))
     packaged = {path.stem for path in (site / "app/src").glob("*.py")}
     for path in [site / "app/start.py", site / "app/dashboard.py", *(site / "app/src").glob("*.py")]:
         for line in path.read_text(encoding="utf-8").splitlines():

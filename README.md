@@ -6,9 +6,10 @@ recommends an action based on **estimated business cost, not accuracy**.
 **[Open the live dashboard](https://aradrp.github.io/Customer_Churn_Prediction/)** (in Persian, nothing to install;
 the first visit takes a minute or two because Python itself runs in your browser).
 
-Trained and evaluated on the real
+Trained and evaluated on the public
 [Kaggle Telco Customer Churn dataset](https://www.kaggle.com/datasets/blastchar/telco-customer-churn):
-**7,043 customers, 21 columns, 26.5% churn rate.** Every number below is
+**7,043 customers, 21 columns, 26.5% churn rate.** It is IBM sample data about a fictional
+telecom company. Every number below is
 read from the files in `reports/`, produced by `python -m src.train` on that data.
 
 ---
@@ -44,7 +45,7 @@ read from the files in `reports/`, produced by `python -m src.train` on that dat
 
 ---
 
-## 2. Results (real data)
+## 2. Results
 
 ### Model comparison — validation set, threshold 0.5
 
@@ -508,6 +509,8 @@ than copying `models/*.joblib` across environments.
 
 ## 7. Limitations
 
+- **The data describes a fictional company** (IBM sample data). The method carries over to a
+  real operator; the numbers do not, so the model has to be retrained on that operator's data.
 - **Cost assumptions are illustrative** ($500 / $30); replace
   `DEFAULT_FN_COST` / `DEFAULT_FP_COST` in `src/evaluate.py` with real figures.
 - **The cost-optimal threshold is aggressive** (recall 0.996, precision
